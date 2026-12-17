@@ -1,0 +1,280 @@
+#+TITLE: Fastest smart-enough model on a rented GPU
+#+OPTIONS: toc:2 num:nil ^:nil
+#+DATE: 2026-12-17
+#+SETUPFILE: ~/.claude/skills/org-plan/themes/default.setup
+
+* Goal
+Get one interactive conversation answering as fast as possible from an uncensored open model that is smart enough for planning technology projects, on a GPU rented only while in use, and know what that costs per hour. The earlier answer assumed Qwen3.8 Flash-Next on one RTX PRO 6000. Research for this plan shows the *model* choice moves speed by 3-4x and the GPU choice barely moves it, so the plan is a model-agnostic launcher plus a short paid bake-off of three candidates, with the user judging which is smart enough.
+
+* Findings
+** What sets single-conversation speed
+tok/s = decode steps per second x tokens accepted per step.
+
+- *Steps per second* is limited by how many bytes of weights each token must read, so it scales with *active* parameters and bits per weight, not total model size. Qwen4-35B-A3B activates 3B parameters per token; Flash-Next activates 6B ([[https://github.com/lifeidle/qwen4-flash-air-forecast][Qwen4 Flash forecast, citing the Qwen blog]]).
+- *Tokens per step* comes from speculative decoding: a draft head proposes several tokens and the model verifies them. Code and structured text draft well; prose drafts worst. Greedy sampling is faster than normal sampling.
+- *Engine overhead* matters at these speeds. Purpose-built C++/CUDA engines report 2x the speed of general servers on the same card.
+- *The GPU matters little once the model fits in VRAM.* Qwen4-35B-A3B on a B200 with llama.cpp is reported at 172 tok/s; the same model on a 32 GB RTX 5090 with a tuned engine is reported at 351+. What the card must have is native 4-bit float support (Blackwell: RTX 5090, RTX PRO 6000, B200, B300). The H200 lacks it.
+
+Consequence: pick the smallest Blackwell card that holds the whole model, then spend effort on model and engine.
+
+** The workload is necklace, not chat
+The user's [[https://github.com/soniccyclone/necklace][necklace]] skills make the model check itself against running code instead of reasoning from source. That changes what "fast" has to mean.
+
+- *How it self-corrects.* =necklace-spec= researches a ticket by running probes in a REPL, each with a stated result that would prove it wrong, for about three rounds (~skills/necklace-spec/SKILL.md~). =necklace-beads= writes each slice's tests first, watches them fail, then implements until they pass (~skills/necklace-beads/SKILL.md~).
+- *Why speed decides whether it is useful.* One ticket is many short model turns separated by tool runs. The model's wait is paid on every turn, so a slow model multiplies into the hour-long stalls the user described.
+- *It favours the fast candidates.* Output is mostly code and tool calls, which is where speculative decoding does best: qwengine's 820-912 tok/s figures are sampled coding turns, against about 350-450 for prose.
+- *It partly covers the intelligence gap.* Failing tests and probe output are ground truth, so a weaker model gets corrected by the run instead of by the user.
+- *It adds requirements chat does not have.* Reliable tool calling, fast re-reading of a growing conversation (prefix caching and prefill speed), and a long context window. qwengine reports 7 of 7 on a tool-calling suite and 32K tok/s prefill; Penny Royal reports 30 of 30 tool calls and 13-14K tok/s prefill.
+- *The harness is opencode* (confirmed by the user). necklace installs into Claude Code, Cursor, Copilot and opencode.
+- *OpenClaw may follow.* It takes an OpenAI-compatible endpoint as a custom provider under =models.providers= in =~/.openclaw/openclaw.json=, with =api: "openai-completions"= and a =baseUrl= ([[https://docs.openclaw.ai/concepts/model-providers/custom-providers][OpenClaw docs]], read via search summary only). necklace has no OpenClaw install target today.
+
+** Choosing the test ticket
+The earlier draft used the fixture in the necklace repo. It is not good enough to decide the project on.
+
+*What the fixture is.* =PLAT-4471=, "Bulk transaction export fails for large tenants", at ~.necklace/2026-07-30-skills/repl/repl-beads/~: a 17-line Python =export_csv= that buffers every row, a fake database, and a ticket that deliberately leaves open whether memory or a 30-second gateway timeout fails first.
+
+*Why it falls short.*
+- Its only acceptance criterion is "Enterprise customers can export their full transaction history", so nothing can score a run.
+- The directory already holds a finished run: a spec, a CUJ document and four test files that name the solution's functions. That is an answer key sitting in the start state.
+- The database is a stub, so there is little real behaviour to probe.
+- It is Python web-backend work, and the user's work is embedded.
+- Several of its questions are judgment calls that need a person, so it cannot run unattended.
+
+*What a deciding ticket needs.*
+1. *An objective score nobody has to judge.* A number from a script, not a reading of the output.
+2. *Only running code finds the answer.* That is what necklace exists to exploit; a problem solvable by reading source would not test it.
+3. *Hard and open-ended.* Hard enough that a weak model visibly falls short, and impressive if solved.
+4. *A measure loop that takes seconds.* If each build-and-measure cycle takes minutes the test measures the toolchain, and the gap between a 200 and a 900 tok/s model disappears.
+5. *A continuous score.* More improvement scores higher, so candidates can be ranked instead of all passing or all failing.
+6. *Headroom.* Enough slack in the target that improvement is achievable inside the time allowed.
+7. *No person needed mid-run.*
+8. *Hard to game.* Scored on programs the agent never saw, with a correctness gate.
+
+*Candidates considered.*
+| Candidate | Verdict |
+|---+---|
+| =PLAT-4471= fixture | smoke test only: proves opencode, bd and the skills run end to end |
+| Compass-heading library built from Friend Finder #68 and #69 | the user turned this down in favour of a harder, more open problem |
+| *Make a compiler's output measurably faster* (user's idea, recommended) | meets all eight; simplest harness |
+| *Fix the reliability of a badly built stateful web backend* (user's idea) | strong second test, but costly to build and slow to run; see below |
+
+*Recommended: a timed compiler-optimisation ticket.*
+- *The ticket.* "Programs built with this compiler run slowly. Make them measurably faster without breaking anything. You have 60 minutes. Show your evidence."
+- *Why it is the easier harness.* The score is one script: build the compiler, compile a set of programs, count what they cost to run. There is no stack to stand up and no bad system to author.
+- *Why the time limit matters.* A fixed wall-clock budget turns token speed directly into score: a faster model gets more profile-change-measure rounds in the same hour. That is the user's thesis, tested head on.
+- *Score.* Geometric-mean reduction in CPU instructions executed by held-out benchmark programs, which is repeatable to the instruction. Wall time is reported beside it from repeated runs with a bootstrap confidence interval, and a gain only counts if the interval excludes zero.
+- *Gates.* The compiler's own test suite must still pass, and the compiler must still build itself. A run that breaks either scores zero.
+- *Anti-gaming.* The agent tunes on one set of programs and is scored on another it never sees.
+
+*Which compiler.*
+| Target | For | Against |
+|---+---+---|
+| [[https://github.com/rui314/chibicc][chibicc]] (recommended) | small C compiler in C, builds in seconds, ships its own tests, unchanged since 2023; its generated code is deliberately naive, so there is a lot of headroom | well known, so models may have seen optimised forks; that helps every candidate equally |
+| [[https://github.com/micropython/micropython][MicroPython]] | closest to embedded work; ships 27 performance benchmarks and a runner (=tests/perf_bench=, =run-perfbench.py=) | mature and already tuned, so a weak model may score nothing and candidates would not separate |
+
+chibicc first, because the test has to separate candidates. MicroPython is the harder follow-up if a candidate does well. That chibicc can rebuild itself as a test target is from memory and needs confirming when the harness is built.
+
+*The stretch ticket: make SBCL generate faster code.*
+Run only for candidates that score on chibicc, with a two-hour budget.
+- *Why SBCL over the others.* Its compiler can be patched inside a running Lisp image and the result inspected with =disassemble= in seconds, with no rebuild. That is REPL-driven development in the literal sense, so it is the purest test of what necklace is for.
+- *Why it is much harder.* SBCL is a mature optimising native-code compiler, so there is no naive code to clean up. A gain means understanding its transforms and code-generation templates and adding one that is missing.
+- *It documents its own gaps.* The repo carries an [[https://github.com/sbcl/sbcl/blob/master/OPTIMIZATIONS][OPTIMIZATIONS]] file listing known missed optimisations with example functions (entries numbered up to 25 seen; some date from 32-bit x86 and may be stale). The ticket points the agent at it.
+- *Score.* Same shape as chibicc: instruction-count reduction on held-out kernels, with wall time and a confidence interval beside it.
+- *Gates.* SBCL's compiler regression tests pass (=tests/run-tests.sh=) and a full =make.sh= rebuild succeeds. The full rebuild is slow, so the harness runs it once at the end, not in the agent's loop.
+- *Expectation.* A model scoring 25 may well get nothing here. That is acceptable for a stretch tier, and the Fable baseline shows whether the ticket is solvable at all in two hours.
+
+| Niche target | Verdict |
+|---+---|
+| SBCL (recommended) | live-patchable compiler, seconds per probe, documented gaps, ships tests |
+| Zig | the compiler takes minutes to rebuild after each change, so the loop would hide model speed; development has also moved to Codeberg |
+| ClojureCLR.Next | still under development (143 stars, last push 2026-11-14) and its README is design notes; no sign yet of a benchmarkable compiler |
+| The user's own =sonic= Scheme compiler in [[https://github.com/soniccyclone/scheme-benchmarking][scheme-benchmarking]] | already has an instruction-counting harness and no model has seen its fixes; worth considering as a fourth, most personal test |
+
+*The web backend idea.* A poorly built stateful service, a vague "make it reliable" ticket, and an agent that has to work out for itself that it needs load tests, observability, and horizontal scaling. It tests something the compiler ticket does not: deciding what to measure. It is held back as a second test for three reasons.
+- *The harness is the hard part.* It needs a container stack, a load generator, an observability stack and fault injection, plus a deliberately bad backend that someone has to write.
+- *The loop is slow.* Each measurement means bringing the stack up and running load for minutes, so tool time swamps model time and model speed stops showing.
+- *The score is noisier.* It can be made objective (error rate and tail latency under a hidden load test with a replica killed mid-run), but results vary run to run far more than instruction counts do.
+
+** Intelligence: no open model scores near Opus
+Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch agent on 2026-12-17. Abliterated variants are not scored anywhere.
+
+| Model | Index | Total params | Open weights |
+|---+---+---+---|
+| Claude Fable 5.2 (max) | 65 | - | no |
+| Claude Opus 5.5 (max) | 59 | - | no |
+| Claude Sonnet 5.5 (max) | 55 | - | no |
+| Kimi K3.1 Pro | 47 | 2.78T | yes |
+| DeepSeek V4.1 Flash 1214 | 41 | 763B | yes |
+| Step 5 | 40 | 604B | yes |
+| Claude Haiku 5.5 (max) | 37 | - | no |
+| Tencent Hy4 | 35 | 774B | yes |
+| Qwen3.8 Flash-Next | 28 | 180B | yes |
+| GLM-5.3-Flash | 28 | 321B | yes |
+| Qwen4-35B-A3B | 25 | 57B | yes |
+
+- On this index Flash-Next is not Opus-level; it sits below Haiku 5.5. The user's own experience says it is good enough, so "sufficiently intelligent" has to be settled by the user trying the candidates, not by a leaderboard.
+- Qwen4-35B-A3B (released 2026-12-03) is within 3 points of Flash-Next. A community cross-evaluation even puts it ahead ([[https://github.com/lifeidle/qwen4-35b-a3b-benchmarks][lifeidle benchmarks]], marked directional only).
+- The only open model well above Flash-Next that is rentable on one pod is DeepSeek V4.1 Flash 1214.
+
+** Speed: single request, by candidate
+All figures are single-request decode. Almost all are reported by the engine's own author and most use coding prompts, which run faster than conversation.
+
+| Candidate | Hardware | tok/s | Source and caveat |
+|---+---+---+---|
+| Qwen4-35B-A3B | RTX 5090 | 351 chat / 439 structured | Basalt NVFP4 + MTP, [[https://github.com/lifeidle/qwen4-35b-a3b-benchmarks][via lifeidle]] |
+| Qwen4-35B-A3B | RTX 5090 | 405 no speculation; 820-912 sampled coding | [[https://github.com/satellitedown/qwengine][qwengine]], author; ships an abliterated NVFP4 build |
+| Qwen4-35B-A3B | RTX PRO 6000 | 441-460 lossless FP8; 602 at W4A8 | [[https://github.com/SSHdotCodes/qwen4-35b-a3b-pro6000][SSHdotCodes]], author |
+| Qwen4-35B-A3B | RTX PRO 6000 | 594 / 737 | [[https://github.com/FlashSpec-AI/flashspec-qwen4][FlashSpec]], [[https://github.com/eelbaz/sylph][sylph]]; 3 stars each |
+| Qwen3.8 Flash-Next | RTX PRO 6000 | 207-226; 265 in a coding session | [[https://github.com/jpezzulli/sglang-rtxpro6000][Penny Royal]], maintainer, normal sampling |
+| Qwen3.8 Flash-Next | 2x RTX PRO 6000 | 275 normal sampling | community, one report |
+| DeepSeek V4.1 Flash 1214 | 2x RTX PRO 6000 | 143 | [[https://github.com/cliecy/DeepSeek-V4.1-Flash-2xRTXPRO6000][cliecy]], squeezed to 2.73 bits per weight |
+| GLM-5.3-Flash | 4x CMP 170HX | up to 482 | [[https://github.com/Morrowmake/glm53-flash-cmp170hx-recipe][Morrowmake]]; no smarter than Flash-Next |
+| Kimi K3.1 Pro | Cerebras (hosted) | 937 mean | [[https://github.com/hooiv/santas-speedy-shopper][one bounty entry]]; enterprise-only, see the aside |
+
+- Higher headline numbers exist for Qwen4 (seppia 987-1,074, qwengine 1,618) but they are short-prompt coding peaks or cache replays, not conversation speed.
+- Uncensored 4-bit builds exist for Qwen4-35B-A3B (several, including =satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated=), for Flash-Next (=jpezzulli/OrcaRouter-Qwen3.8-Flash-Next-Uncensored-ModelOpt-NVFP4=), and for DeepSeek 1214 (GGUF and Basalt formats; not checked against the 2x RTX PRO 6000 recipe).
+
+** Rental prices
+RunPod Secure Cloud, from [[https://www.runpod.io/pricing][runpod.io/pricing]] (marked updated 2026-12-11), billed per second, no spot tier.
+
+| GPU | VRAM | System RAM | $/hour | Fits |
+|---+---+---+---+---|
+| RTX 5090 | 32 GB | 35 GB | 1.39 | Qwen4-35B-A3B |
+| RTX PRO 6000 | 96 GB | 188 GB | 2.69 | Qwen4, Flash-Next |
+| 2x RTX PRO 6000 | 192 GB | not shown | 5.38 if priced at 2x | DeepSeek 1214 squeezed |
+| H200 | 141 GB | 276 GB | 5.29 | no native 4-bit float |
+| B200 | 180 GB | 283 GB | 8.99 | no speed case found |
+| B300 | 288 GB | 251 GB | 9.29 | no speed case found |
+
+- Network volume: $0.09/GB/month. Qwen4 needs about 50 GB ($4.50), Flash-Next about 150 GB ($13.50).
+- Price trackers show Vast.ai medians of about $0.67 (RTX 5090) and $1.60 (RTX PRO 6000) per hour ([[https://getdeploying.com/gpu-price-trends][getdeploying]], [[https://cheap-gpus.com/reports/2026-12-08][cheap-gpus]]); not verified on Vast.ai itself.
+- At 40 hours a month: Qwen4 on a 5090 is about $60, Flash-Next about $121, DeepSeek on two cards about $230.
+
+** Prior art to copy
+- [[https://github.com/nicremo/qwen38-runpod-stack][nicremo/qwen38-runpod-stack]]: fixed local proxy, pod id in a state file, three-layer auto-shutdown, locally generated API key. Its services are macOS LaunchAgents; this machine is Fedora.
+- [[https://github.com/pt9912/runpod-qwen38-flash-next][pt9912/runpod-qwen38-flash-next]]: RunPod REST API lifecycle with dry-run by default, network volume creation, startup time measurements.
+- [[https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated][ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated]]: abliterated Qwen4 on a RunPod RTX 5090. Found by search, not yet read.
+- The project folder is empty apart from =.git=, so everything below is new.
+
+* Aside: Kimi K3.1 Pro and Cerebras
+Kimi K3.1 Pro is the smartest open-weight model (index 47 against Qwen4's 25). The question is whether a hosted copy can beat a self-hosted abliterated Qwen4 on speed without ever refusing.
+
+** Can you actually get it on Cerebras?
+Not as an individual. Cerebras's pay-as-you-go catalogue lists three models and no Kimi. Kimi K3.1 Pro appears only under Dedicated Inference, which is "available to enterprise customers" by contacting sales, with no price or speed published ([[https://inference-docs.cerebras.ai/dedicated/overview.md][Cerebras dedicated docs]], [[https://inference-docs.cerebras.ai/models/overview][shared catalogue]]). The 937 tok/s figure comes from a single zero-star bounty repo.
+
+** Side by side
+| | Qwen4-35B-A3B abliterated, self-hosted | Kimi K3.1 Pro, public hosted API | Kimi K3.1 Pro on Cerebras |
+|---+---+---+---|
+| Intelligence index | 25 (stock; abliterated unscored) | 47 | 47 |
+| Speed, one conversation | 350-450 chat, 820-912 sampled coding (RTX 5090, author figures) | 31-52 tok/s standard; "2 to 3 times" on Highspeed | 937 claimed once; nothing published |
+| Refusals, general harmful prompts | 0.9% (3 of 340); stock model 83.8% | 94% on JailbreakBench; 38 of 40 on another set | same weights as hosted |
+| Refusals, cyber tasks | not separately measured | none on the Artificial Analysis Cyber Index or the UK AISI cyber ranges | same weights as hosted |
+| Can refusals be removed | already removed | no; provider runs stock weights | no |
+| Who can cut you off | nobody | the provider, under its usage policy | Cerebras |
+| Cost | $1.39/hour rented, any volume | $2 in / $10 out per million; Highspeed $4 / $20 | enterprise contract |
+| Availability | today | today, 19 providers | sales call |
+
+Sources: qwengine README for the Qwen4 refusal and speed rows; [[https://artificialanalysis.ai/models/kimi-k3-1-pro][Artificial Analysis]], [[https://www.requesty.ai/blog/kimi-k3-1-pro-pricing-api][requesty]] and [[https://openrouter.ai/moonshotai/kimi-k3.1-pro][OpenRouter]] for Kimi speed and price; [[https://huggingface.co/blog/yutaxtsu/abliterated-kimi-k3-1-pro-deepseek-v4-1-flash][an abliteration write-up]] for the 94%; [[https://x.com/ArtificialAnlys/status/2113765233462481276][Artificial Analysis]] and [[https://casrai.org/news/aisi-kimi-k3-1-pro-cyber-evaluation-2026][a report on the AISI evaluation]] for the cyber rows.
+
+** Reading it
+- *For embedded work, neither should refuse.* The risk only appears with security topics.
+- *On security topics the evidence for Kimi is mixed.* It refused nothing on two cyber evaluations, which were agentic defence and range tasks, but refuses almost every prompt on general harmful-request sets. Where an exploit-writing request lands between those is untested here. Artificial Analysis itself notes that a zero-refusal run does not guarantee production requests are accepted.
+- *Abliterated Qwen4 is the only option with a measured near-zero refusal rate*, and the only one nobody can revoke. That figure is the engine author's own test set.
+- *Publicly hosted Kimi is slow.* At 31-52 tok/s it is roughly a tenth of Qwen4's speed, so it does not serve the goal unless a fast provider is used; the fastest listed providers finish benchmark tasks about 12 times sooner than Moonshot's own endpoint, but none publishes tok/s.
+- *An abliterated Kimi exists* (3% refusals on JailbreakBench per the same write-up) but at 2.78T parameters it is not rentable on one pod.
+- *A workable split:* self-hosted Qwen4 as the fast default, and a hosted Kimi key as a slower second opinion for hard problems. That costs nothing while idle and needs no launcher work.
+
+* Launch flow
+#+INCLUDE: "~/.claude/skills/org-plan/diagrams/sequence.html" export html
+#+BEGIN_EXPORT html
+<div id="journey">Diagram did not render: open the browser console.</div>
+<script>
+orgPlanSequence('journey', {
+  lanes: [
+    {id: 'cli', label: 'oq CLI', sub: 'laptop'},
+    {id: 'proxy', label: 'Local proxy', sub: '127.0.0.1'},
+    {id: 'rp', label: 'RunPod API'},
+    {id: 'pod', label: 'Pod', sub: 'GPU + engine'},
+    {id: 'vol', label: 'Network volume'}
+  ],
+  phases: {
+    up: {label: '1 · Start', tag: 'not built'},
+    use: {label: '2 · Converse', tag: 'not built'},
+    down: {label: '3 · Stop', tag: 'not built'}
+  },
+  stores: [
+    {id: 'state', label: 'Laptop state file'},
+    {id: 'bill', label: 'RunPod billing'},
+    {id: 'volume', label: 'Network volume'}
+  ],
+  init: {state: 'no current pod', bill: 'storage only', volume: 'weights + engine caches from an earlier run'},
+  steps: [
+    {ph: 'up', from: 'cli', to: 'cli', tag: 'spec',
+     label: 'oq up <profile>|read profile, make API key',
+     note: 'Profile names GPU, image, model, engine flags. Key generated locally, as in nicremo/qwen38-runpod-stack.'},
+    {ph: 'up', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'create pod|GPU, image, volume, ports, terminate-after',
+     note: 'Ports must be exposed at creation and the server-side timer set here (nicremo README, Troubleshooting and Cost control).',
+     state: {bill: 'GPU billing per second starts', state: 'pod id written'}},
+    {ph: 'up', from: 'pod', to: 'vol', tag: 'spec',
+     label: 'bootstrap: load weights and caches',
+     note: 'First run downloads from Hugging Face instead. Startup on a network volume is unmeasured for Penny Royal; pt9912 saw 5.5 to 16 min with vLLM.',
+     state: {volume: 'read; caches written back on first run'}},
+    {ph: 'up', from: 'cli', to: 'pod', tag: 'spec',
+     label: 'poll /v1/models until ready|print elapsed time',
+     note: 'Elapsed time is recorded: it is paid for every session.'},
+    {ph: 'use', from: 'proxy', to: 'pod', tag: 'spec',
+     label: 'chat client -> fixed local URL -> pod URL|key injected',
+     note: 'Proxy reads the state file each request; returns 503 if no pod. RunPod proxy rejects the default urllib User-Agent (nicremo README).'},
+    {ph: 'use', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'reaper timer: any pod older than the limit?',
+     note: 'systemd user timer, replacing the macOS LaunchAgent in the prior art.'},
+    {ph: 'down', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'oq down|terminate pod',
+     note: 'Volume survives; container disk does not.',
+     state: {bill: 'storage only', state: 'no current pod'}}
+  ]
+});
+</script>
+#+END_EXPORT
+
+* Plan
+1. *Launcher skeleton.* =bin/oq= with =up <profile>=, =down=, =status=, =bench=; bash plus a stdlib-Python proxy, matching the prior art. Every command that spends money is a dry run unless given =--yes=.
+2. *Profiles.* One file per candidate under =profiles/=, holding GPU type and count, container image, model repo and revision, engine flags, volume size, and expected hourly price:
+   - =qwen4-5090=: abliterated Qwen4-35B-A3B NVFP4 on one RTX 5090 with qwengine.
+   - =flashnext-pro6000=: uncensored Flash-Next on one RTX PRO 6000 with the Penny Royal container, default speculation policy.
+   - =deepseek-2xpro6000=: DeepSeek V4.1 Flash 1214 on two RTX PRO 6000s following the cliecy recipe.
+3. *Pod bootstrap.* =pod/bootstrap.sh= runs inside the pod: fetch weights to the volume if absent, start the engine with the profile's flags, expose one OpenAI-compatible port.
+4. *Local proxy and state.* =bin/oq-proxy= on a fixed localhost port reading =~/.local/state/oq/current-pod=; a systemd user service for it.
+5. *Cost guards.* Server-side terminate-after on every pod, a systemd user timer that kills pods past a limit, and =oq status= showing running pods and spend so far.
+6. *Test ticket.* Pin chibicc at a fixed commit as the benchmark repo with necklace installed and the timed ticket. Write two program sets: a tuning set in the repo and a held-out scoring set kept outside it. Confirm the unmodified compiler passes the gates and record its baseline counts. Prepare SBCL the same way for the stretch ticket: a pinned commit, a tuning set, a held-out set, and baseline counts. Keep a cleaned copy of =PLAT-4471= (prior spec, CUJ and test files removed) as the smoke test.
+7. *Benchmark harness.* =bench/= resets the repo to the pinned commit, runs the full necklace pipeline through opencode with normal sampling, and stops it at 60 minutes. It then runs the gates and the held-out scoring set, and records: instruction-count reduction, wall-time change with its confidence interval, gate results, model turns and tool calls, tok/s and time to first token per turn, failed tool calls, and dollars per run. Three runs per candidate, since sampling varies.
+8. *Agent wiring.* =oq up= writes the opencode provider entry pointing at the local proxy. An =--openclaw= flag adds the same endpoint to OpenClaw's =models.providers=; running necklace under OpenClaw is out of scope until necklace has an install target for it.
+9. *Fable baseline.* Run the same benchmark once with Claude Fable through the same harness, so the comparison is against what the user has today.
+10. *Bake-off.* Per profile: the smoke test once, then the compiler ticket three times unattended, about four hours of pod time each. Expected spend is roughly $40-50 across the three profiles plus the Fable baseline's API cost, which is not estimated here. Candidates that improve chibicc then get the SBCL stretch ticket once, two hours each. Then the user drives a live ticket through necklace on the best one or two, such as meshtastic-captains-compass #20, to judge how long each turn takes to come back, how many corrections it needs, and total time to a correct result.
+11. *Decide.* Keep the fastest profile the user accepts as the default; keep the others as profiles.
+
+* Risks and open questions
+- *Speed figures are mostly self-reported by engine authors on coding prompts.* Conversation speed for Qwen4 may be nearer 350-450 than 700+. The bake-off measures it.
+- *"Smart enough" is unproven for Qwen4-35B-A3B.* It scores 25 against Flash-Next's 28. If the user rejects it, the fast path is gone and the choice is Flash-Next at about 210-270 or DeepSeek at about 143.
+- *The bet is on a short correction loop.* With Fable the user sometimes waited up to an hour for a turn and then had to correct its mistakes anyway. A model that answers in seconds lets them correct it right away, so mistakes cost little. The candidates score far lower than Fable (25-41 against 65), so expect more corrections per task; the bet pays off as long as each one is cheap. The bake-off measures total time to a correct result, corrections included.
+- *A small model may not follow necklace.* The skills are long and strict (state a falsifier before each probe, tests before code). Whether a model scoring 25 keeps to them over a long session is untested, and so is each engine's tool calling under opencode specifically.
+- *Abliteration may cost quality.* None of the uncensored builds has a published score.
+- *The RTX 5090 pod has only 35 GB of system RAM.* Qwen4 keeps an 11 GB table in host RAM, which should fit, but if it does not, the RTX PRO 6000 is the fallback at twice the price.
+- *DeepSeek at 2.73 bits per weight* is heavily compressed; its 41 was scored at full precision. The uncensored builds found are in other formats than that recipe uses.
+- *Engine licences.* seppia is BUSL (free for personal use); qwengine and Penny Royal are Apache-2.0. Assumed personal use.
+- *Network volumes are tied to one datacenter*, and stock of a given card there varies.
+- *Qwen4 Flash is announced but unreleased.* The launcher stays model-agnostic so it becomes a new profile.
+- *Assumed:* uncensored and self-hosted are hard requirements, which rules out hosted Kimi K3.1 Pro; Cerebras does not sell it to individuals anyway (see the aside). RunPod is the first provider; Vast.ai is a later price optimisation.
+- *The benchmark is one ticket.* A model can do well or badly on it by luck of fit; the live trial is the check on that.
+- *The agent runs on the laptop, so measurement happens there.* Instruction counts are immune to background load; the wall-time figure is not, so the laptop should be idle during scoring runs.
+- *A model could score zero.* If every candidate fails to improve chibicc in an hour the test separates nothing; the fallback is a longer budget.
+- *The benchmark is not embedded work.* The live trial on a firmware ticket covers that.
+- *Needs from the user before the bake-off:* a RunPod API key, a Hugging Face token, and a go-ahead to spend.
+
+* Verification
+- =oq up <profile>= with no =--yes= prints the request and creates nothing.
+- =oq up <profile> --yes= ends with a reply from =curl 127.0.0.1:<port>/v1/chat/completions= and prints the startup time.
+- =oq status= shows the pod and its cost; after =oq down= the RunPod console shows no running pod.
+- Leave a pod running past the limit once and confirm both the server-side timer and the reaper would have ended it.
+- Bench output is a table per profile: time to first token, tok/s, startup minutes, $/hour. The fastest row the user accepted is the answer to the project.

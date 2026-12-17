@@ -1,0 +1,991 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+<head>
+<!-- 2026-12-17 Thu 12:32 -->
+<meta http-equiv="Content-Type" content="text/html;charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Fastest smart-enough model on a rented GPU</title>
+<meta name="author" content="Nathan Barlow" />
+<meta name="generator" content="Org Mode" />
+<link rel="stylesheet" type="text/css" href="https://fniessen.github.io/org-html-themes/src/bigblow/css/htmlize.css"/>
+<link rel="stylesheet" type="text/css" href="https://fniessen.github.io/org-html-themes/src/bigblow/css/bigblow.css"/>
+<link rel="stylesheet" type="text/css" href="https://fniessen.github.io/org-html-themes/src/bigblow/css/hideshow.css"/>
+<script type="text/javascript" src="https://fniessen.github.io/org-html-themes/src/vendor/jquery/jquery-1.11.0.min.js"></script>
+<script type="text/javascript" src="https://fniessen.github.io/org-html-themes/src/vendor/jquery-ui/jquery-ui-1.10.2.min.js"></script>
+<script type="text/javascript" src="https://fniessen.github.io/org-html-themes/src/vendor/jquery-scroll/jquery.localscroll-min.js"></script>
+<script type="text/javascript" src="https://fniessen.github.io/org-html-themes/src/vendor/jquery-scroll/jquery.scrollTo-1.4.3.1-min.js"></script>
+<script type="text/javascript" src="https://fniessen.github.io/org-html-themes/src/vendor/zclip/jquery.zclip.min.js"></script>
+<script type="text/javascript" src="https://fniessen.github.io/org-html-themes/src/bigblow/js/bigblow.js"></script>
+<script type="text/javascript" src="https://fniessen.github.io/org-html-themes/src/bigblow/js/hideshow.js"></script>
+<script type="text/javascript" src="https://fniessen.github.io/org-html-themes/src/vendor/stickytableheaders/jquery.stickytableheaders.min.js"></script>
+<style>.org-clojure-keyword{color:#0b7a75}.org-clojure-character{color:#8b4513}[class^="org-rainbow-delimiters-depth-"]{color:inherit}</style>
+<style>#content,#postamble{max-width:1400px}</style>
+</head>
+<body>
+<div id="content" class="content">
+<h1 class="title">Fastest smart-enough model on a rented GPU</h1>
+<div id="table-of-contents" role="doc-toc">
+<h2>Table of Contents</h2>
+<div id="text-table-of-contents" role="doc-toc">
+<ul>
+<li><a href="#org8b8f444">Goal</a></li>
+<li><a href="#org59d4494">Findings</a>
+<ul>
+<li><a href="#org8e50f3d">What sets single-conversation speed</a></li>
+<li><a href="#org172a3f0">The workload is necklace, not chat</a></li>
+<li><a href="#org436bb74">Choosing the test ticket</a></li>
+<li><a href="#orgc4993c1">Intelligence: no open model scores near Opus</a></li>
+<li><a href="#orgee41c65">Speed: single request, by candidate</a></li>
+<li><a href="#org5c84e56">Rental prices</a></li>
+<li><a href="#orgc57af8f">Prior art to copy</a></li>
+</ul>
+</li>
+<li><a href="#org53889ff">Aside: Kimi K3.1 Pro and Cerebras</a>
+<ul>
+<li><a href="#org71bebdc">Can you actually get it on Cerebras?</a></li>
+<li><a href="#org88b8f9d">Side by side</a></li>
+<li><a href="#orgd059bc8">Reading it</a></li>
+</ul>
+</li>
+<li><a href="#org942d12d">Launch flow</a></li>
+<li><a href="#org0c4d6bf">Plan</a></li>
+<li><a href="#org73db19f">Risks and open questions</a></li>
+<li><a href="#org820d76d">Verification</a></li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org8b8f444" class="outline-2">
+<h2 id="org8b8f444">Goal</h2>
+<div class="outline-text-2" id="text-org8b8f444">
+<p>
+Get one interactive conversation answering as fast as possible from an uncensored open model that is smart enough for planning technology projects, on a GPU rented only while in use, and know what that costs per hour. The earlier answer assumed Qwen3.8 Flash-Next on one RTX PRO 6000. Research for this plan shows the <b>model</b> choice moves speed by 3-4x and the GPU choice barely moves it, so the plan is a model-agnostic launcher plus a short paid bake-off of three candidates, with the user judging which is smart enough.
+</p>
+</div>
+</div>
+<div id="outline-container-org59d4494" class="outline-2">
+<h2 id="org59d4494">Findings</h2>
+<div class="outline-text-2" id="text-org59d4494">
+</div>
+<div id="outline-container-org8e50f3d" class="outline-3">
+<h3 id="org8e50f3d">What sets single-conversation speed</h3>
+<div class="outline-text-3" id="text-org8e50f3d">
+<p>
+tok/s = decode steps per second x tokens accepted per step.
+</p>
+
+<ul class="org-ul">
+<li><b>Steps per second</b> is limited by how many bytes of weights each token must read, so it scales with <b>active</b> parameters and bits per weight, not total model size. Qwen4-35B-A3B activates 3B parameters per token; Flash-Next activates 6B (<a href="https://github.com/lifeidle/qwen4-flash-air-forecast">Qwen4 Flash forecast, citing the Qwen blog</a>).</li>
+<li><b>Tokens per step</b> comes from speculative decoding: a draft head proposes several tokens and the model verifies them. Code and structured text draft well; prose drafts worst. Greedy sampling is faster than normal sampling.</li>
+<li><b>Engine overhead</b> matters at these speeds. Purpose-built C++/CUDA engines report 2x the speed of general servers on the same card.</li>
+<li><b>The GPU matters little once the model fits in VRAM.</b> Qwen4-35B-A3B on a B200 with llama.cpp is reported at 172 tok/s; the same model on a 32 GB RTX 5090 with a tuned engine is reported at 351+. What the card must have is native 4-bit float support (Blackwell: RTX 5090, RTX PRO 6000, B200, B300). The H200 lacks it.</li>
+</ul>
+
+<p>
+Consequence: pick the smallest Blackwell card that holds the whole model, then spend effort on model and engine.
+</p>
+</div>
+</div>
+<div id="outline-container-org172a3f0" class="outline-3">
+<h3 id="org172a3f0">The workload is necklace, not chat</h3>
+<div class="outline-text-3" id="text-org172a3f0">
+<p>
+The user's <a href="https://github.com/soniccyclone/necklace">necklace</a> skills make the model check itself against running code instead of reasoning from source. That changes what "fast" has to mean.
+</p>
+
+<ul class="org-ul">
+<li><b>How it self-corrects.</b> <code>necklace-spec</code> researches a ticket by running probes in a REPL, each with a stated result that would prove it wrong, for about three rounds (<code>skills/necklace-spec/SKILL.md</code>). <code>necklace-beads</code> writes each slice's tests first, watches them fail, then implements until they pass (<code>skills/necklace-beads/SKILL.md</code>).</li>
+<li><b>Why speed decides whether it is useful.</b> One ticket is many short model turns separated by tool runs. The model's wait is paid on every turn, so a slow model multiplies into the hour-long stalls the user described.</li>
+<li><b>It favours the fast candidates.</b> Output is mostly code and tool calls, which is where speculative decoding does best: qwengine's 820-912 tok/s figures are sampled coding turns, against about 350-450 for prose.</li>
+<li><b>It partly covers the intelligence gap.</b> Failing tests and probe output are ground truth, so a weaker model gets corrected by the run instead of by the user.</li>
+<li><b>It adds requirements chat does not have.</b> Reliable tool calling, fast re-reading of a growing conversation (prefix caching and prefill speed), and a long context window. qwengine reports 7 of 7 on a tool-calling suite and 32K tok/s prefill; Penny Royal reports 30 of 30 tool calls and 13-14K tok/s prefill.</li>
+<li><b>The harness is opencode</b> (confirmed by the user). necklace installs into Claude Code, Cursor, Copilot and opencode.</li>
+<li><b>OpenClaw may follow.</b> It takes an OpenAI-compatible endpoint as a custom provider under <code>models.providers</code> in <code>~/.openclaw/openclaw.json</code>, with <code>api: "openai-completions"</code> and a <code>baseUrl</code> (<a href="https://docs.openclaw.ai/concepts/model-providers/custom-providers">OpenClaw docs</a>, read via search summary only). necklace has no OpenClaw install target today.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org436bb74" class="outline-3">
+<h3 id="org436bb74">Choosing the test ticket</h3>
+<div class="outline-text-3" id="text-org436bb74">
+<p>
+The earlier draft used the fixture in the necklace repo. It is not good enough to decide the project on.
+</p>
+
+<p>
+<b>What the fixture is.</b> <code>PLAT-4471</code>, "Bulk transaction export fails for large tenants", at <code>.necklace/2026-07-30-skills/repl/repl-beads/</code>: a 17-line Python <code>export_csv</code> that buffers every row, a fake database, and a ticket that deliberately leaves open whether memory or a 30-second gateway timeout fails first.
+</p>
+
+<p>
+<b>Why it falls short.</b>
+</p>
+<ul class="org-ul">
+<li>Its only acceptance criterion is "Enterprise customers can export their full transaction history", so nothing can score a run.</li>
+<li>The directory already holds a finished run: a spec, a CUJ document and four test files that name the solution's functions. That is an answer key sitting in the start state.</li>
+<li>The database is a stub, so there is little real behaviour to probe.</li>
+<li>It is Python web-backend work, and the user's work is embedded.</li>
+<li>Several of its questions are judgment calls that need a person, so it cannot run unattended.</li>
+</ul>
+
+<p>
+<b>What a deciding ticket needs.</b>
+</p>
+<ol class="org-ol">
+<li><b>An objective score nobody has to judge.</b> A number from a script, not a reading of the output.</li>
+<li><b>Only running code finds the answer.</b> That is what necklace exists to exploit; a problem solvable by reading source would not test it.</li>
+<li><b>Hard and open-ended.</b> Hard enough that a weak model visibly falls short, and impressive if solved.</li>
+<li><b>A measure loop that takes seconds.</b> If each build-and-measure cycle takes minutes the test measures the toolchain, and the gap between a 200 and a 900 tok/s model disappears.</li>
+<li><b>A continuous score.</b> More improvement scores higher, so candidates can be ranked instead of all passing or all failing.</li>
+<li><b>Headroom.</b> Enough slack in the target that improvement is achievable inside the time allowed.</li>
+<li><b>No person needed mid-run.</b></li>
+<li><b>Hard to game.</b> Scored on programs the agent never saw, with a correctness gate.</li>
+</ol>
+
+<p>
+<b>Candidates considered.</b>
+</p>
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Candidate</th>
+<th scope="col" class="org-left">Verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><code>PLAT-4471</code> fixture</td>
+<td class="org-left">smoke test only: proves opencode, bd and the skills run end to end</td>
+</tr>
+
+<tr>
+<td class="org-left">Compass-heading library built from Friend Finder #68 and #69</td>
+<td class="org-left">the user turned this down in favour of a harder, more open problem</td>
+</tr>
+
+<tr>
+<td class="org-left"><b>Make a compiler's output measurably faster</b> (user's idea, recommended)</td>
+<td class="org-left">meets all eight; simplest harness</td>
+</tr>
+
+<tr>
+<td class="org-left"><b>Fix the reliability of a badly built stateful web backend</b> (user's idea)</td>
+<td class="org-left">strong second test, but costly to build and slow to run; see below</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+<b>Recommended: a timed compiler-optimisation ticket.</b>
+</p>
+<ul class="org-ul">
+<li><b>The ticket.</b> "Programs built with this compiler run slowly. Make them measurably faster without breaking anything. You have 60 minutes. Show your evidence."</li>
+<li><b>Why it is the easier harness.</b> The score is one script: build the compiler, compile a set of programs, count what they cost to run. There is no stack to stand up and no bad system to author.</li>
+<li><b>Why the time limit matters.</b> A fixed wall-clock budget turns token speed directly into score: a faster model gets more profile-change-measure rounds in the same hour. That is the user's thesis, tested head on.</li>
+<li><b>Score.</b> Geometric-mean reduction in CPU instructions executed by held-out benchmark programs, which is repeatable to the instruction. Wall time is reported beside it from repeated runs with a bootstrap confidence interval, and a gain only counts if the interval excludes zero.</li>
+<li><b>Gates.</b> The compiler's own test suite must still pass, and the compiler must still build itself. A run that breaks either scores zero.</li>
+<li><b>Anti-gaming.</b> The agent tunes on one set of programs and is scored on another it never sees.</li>
+</ul>
+
+<p>
+<b>Which compiler.</b>
+</p>
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Target</th>
+<th scope="col" class="org-left">For</th>
+<th scope="col" class="org-left">Against</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><a href="https://github.com/rui314/chibicc">chibicc</a> (recommended)</td>
+<td class="org-left">small C compiler in C, builds in seconds, ships its own tests, unchanged since 2023; its generated code is deliberately naive, so there is a lot of headroom</td>
+<td class="org-left">well known, so models may have seen optimised forks; that helps every candidate equally</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://github.com/micropython/micropython">MicroPython</a></td>
+<td class="org-left">closest to embedded work; ships 27 performance benchmarks and a runner (<code>tests/perf_bench</code>, <code>run-perfbench.py</code>)</td>
+<td class="org-left">mature and already tuned, so a weak model may score nothing and candidates would not separate</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+chibicc first, because the test has to separate candidates. MicroPython is the harder follow-up if a candidate does well. That chibicc can rebuild itself as a test target is from memory and needs confirming when the harness is built.
+</p>
+
+<p>
+<b>The stretch ticket: make SBCL generate faster code.</b>
+Run only for candidates that score on chibicc, with a two-hour budget.
+</p>
+<ul class="org-ul">
+<li><b>Why SBCL over the others.</b> Its compiler can be patched inside a running Lisp image and the result inspected with <code>disassemble</code> in seconds, with no rebuild. That is REPL-driven development in the literal sense, so it is the purest test of what necklace is for.</li>
+<li><b>Why it is much harder.</b> SBCL is a mature optimising native-code compiler, so there is no naive code to clean up. A gain means understanding its transforms and code-generation templates and adding one that is missing.</li>
+<li><b>It documents its own gaps.</b> The repo carries an <a href="https://github.com/sbcl/sbcl/blob/master/OPTIMIZATIONS">OPTIMIZATIONS</a> file listing known missed optimisations with example functions (entries numbered up to 25 seen; some date from 32-bit x86 and may be stale). The ticket points the agent at it.</li>
+<li><b>Score.</b> Same shape as chibicc: instruction-count reduction on held-out kernels, with wall time and a confidence interval beside it.</li>
+<li><b>Gates.</b> SBCL's compiler regression tests pass (<code>tests/run-tests.sh</code>) and a full <code>make.sh</code> rebuild succeeds. The full rebuild is slow, so the harness runs it once at the end, not in the agent's loop.</li>
+<li><b>Expectation.</b> A model scoring 25 may well get nothing here. That is acceptable for a stretch tier, and the Fable baseline shows whether the ticket is solvable at all in two hours.</li>
+</ul>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Niche target</th>
+<th scope="col" class="org-left">Verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">SBCL (recommended)</td>
+<td class="org-left">live-patchable compiler, seconds per probe, documented gaps, ships tests</td>
+</tr>
+
+<tr>
+<td class="org-left">Zig</td>
+<td class="org-left">the compiler takes minutes to rebuild after each change, so the loop would hide model speed; development has also moved to Codeberg</td>
+</tr>
+
+<tr>
+<td class="org-left">ClojureCLR.Next</td>
+<td class="org-left">still under development (143 stars, last push 2026-11-14) and its README is design notes; no sign yet of a benchmarkable compiler</td>
+</tr>
+
+<tr>
+<td class="org-left">The user's own <code>sonic</code> Scheme compiler in <a href="https://github.com/soniccyclone/scheme-benchmarking">scheme-benchmarking</a></td>
+<td class="org-left">already has an instruction-counting harness and no model has seen its fixes; worth considering as a fourth, most personal test</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+<b>The web backend idea.</b> A poorly built stateful service, a vague "make it reliable" ticket, and an agent that has to work out for itself that it needs load tests, observability, and horizontal scaling. It tests something the compiler ticket does not: deciding what to measure. It is held back as a second test for three reasons.
+</p>
+<ul class="org-ul">
+<li><b>The harness is the hard part.</b> It needs a container stack, a load generator, an observability stack and fault injection, plus a deliberately bad backend that someone has to write.</li>
+<li><b>The loop is slow.</b> Each measurement means bringing the stack up and running load for minutes, so tool time swamps model time and model speed stops showing.</li>
+<li><b>The score is noisier.</b> It can be made objective (error rate and tail latency under a hidden load test with a replica killed mid-run), but results vary run to run far more than instruction counts do.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-orgc4993c1" class="outline-3">
+<h3 id="orgc4993c1">Intelligence: no open model scores near Opus</h3>
+<div class="outline-text-3" id="text-orgc4993c1">
+<p>
+Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch agent on 2026-12-17. Abliterated variants are not scored anywhere.
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Model</th>
+<th scope="col" class="org-right">Index</th>
+<th scope="col" class="org-left">Total params</th>
+<th scope="col" class="org-left">Open weights</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Claude Fable 5.2 (max)</td>
+<td class="org-right">65</td>
+<td class="org-left">-</td>
+<td class="org-left">no</td>
+</tr>
+
+<tr>
+<td class="org-left">Claude Opus 5.5 (max)</td>
+<td class="org-right">59</td>
+<td class="org-left">-</td>
+<td class="org-left">no</td>
+</tr>
+
+<tr>
+<td class="org-left">Claude Sonnet 5.5 (max)</td>
+<td class="org-right">55</td>
+<td class="org-left">-</td>
+<td class="org-left">no</td>
+</tr>
+
+<tr>
+<td class="org-left">Kimi K3.1 Pro</td>
+<td class="org-right">47</td>
+<td class="org-left">2.78T</td>
+<td class="org-left">yes</td>
+</tr>
+
+<tr>
+<td class="org-left">DeepSeek V4.1 Flash 1214</td>
+<td class="org-right">41</td>
+<td class="org-left">763B</td>
+<td class="org-left">yes</td>
+</tr>
+
+<tr>
+<td class="org-left">Step 5</td>
+<td class="org-right">40</td>
+<td class="org-left">604B</td>
+<td class="org-left">yes</td>
+</tr>
+
+<tr>
+<td class="org-left">Claude Haiku 5.5 (max)</td>
+<td class="org-right">37</td>
+<td class="org-left">-</td>
+<td class="org-left">no</td>
+</tr>
+
+<tr>
+<td class="org-left">Tencent Hy4</td>
+<td class="org-right">35</td>
+<td class="org-left">774B</td>
+<td class="org-left">yes</td>
+</tr>
+
+<tr>
+<td class="org-left">Qwen3.8 Flash-Next</td>
+<td class="org-right">28</td>
+<td class="org-left">180B</td>
+<td class="org-left">yes</td>
+</tr>
+
+<tr>
+<td class="org-left">GLM-5.3-Flash</td>
+<td class="org-right">28</td>
+<td class="org-left">321B</td>
+<td class="org-left">yes</td>
+</tr>
+
+<tr>
+<td class="org-left">Qwen4-35B-A3B</td>
+<td class="org-right">25</td>
+<td class="org-left">57B</td>
+<td class="org-left">yes</td>
+</tr>
+</tbody>
+</table>
+
+<ul class="org-ul">
+<li>On this index Flash-Next is not Opus-level; it sits below Haiku 5.5. The user's own experience says it is good enough, so "sufficiently intelligent" has to be settled by the user trying the candidates, not by a leaderboard.</li>
+<li>Qwen4-35B-A3B (released 2026-12-03) is within 3 points of Flash-Next. A community cross-evaluation even puts it ahead (<a href="https://github.com/lifeidle/qwen4-35b-a3b-benchmarks">lifeidle benchmarks</a>, marked directional only).</li>
+<li>The only open model well above Flash-Next that is rentable on one pod is DeepSeek V4.1 Flash 1214.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-orgee41c65" class="outline-3">
+<h3 id="orgee41c65">Speed: single request, by candidate</h3>
+<div class="outline-text-3" id="text-orgee41c65">
+<p>
+All figures are single-request decode. Almost all are reported by the engine's own author and most use coding prompts, which run faster than conversation.
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Candidate</th>
+<th scope="col" class="org-left">Hardware</th>
+<th scope="col" class="org-left">tok/s</th>
+<th scope="col" class="org-left">Source and caveat</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Qwen4-35B-A3B</td>
+<td class="org-left">RTX 5090</td>
+<td class="org-left">351 chat / 439 structured</td>
+<td class="org-left">Basalt NVFP4 + MTP, <a href="https://github.com/lifeidle/qwen4-35b-a3b-benchmarks">via lifeidle</a></td>
+</tr>
+
+<tr>
+<td class="org-left">Qwen4-35B-A3B</td>
+<td class="org-left">RTX 5090</td>
+<td class="org-left">405 no speculation; 820-912 sampled coding</td>
+<td class="org-left"><a href="https://github.com/satellitedown/qwengine">qwengine</a>, author; ships an abliterated NVFP4 build</td>
+</tr>
+
+<tr>
+<td class="org-left">Qwen4-35B-A3B</td>
+<td class="org-left">RTX PRO 6000</td>
+<td class="org-left">441-460 lossless FP8; 602 at W4A8</td>
+<td class="org-left"><a href="https://github.com/SSHdotCodes/qwen4-35b-a3b-pro6000">SSHdotCodes</a>, author</td>
+</tr>
+
+<tr>
+<td class="org-left">Qwen4-35B-A3B</td>
+<td class="org-left">RTX PRO 6000</td>
+<td class="org-left">594 / 737</td>
+<td class="org-left"><a href="https://github.com/FlashSpec-AI/flashspec-qwen4">FlashSpec</a>, <a href="https://github.com/eelbaz/sylph">sylph</a>; 3 stars each</td>
+</tr>
+
+<tr>
+<td class="org-left">Qwen3.8 Flash-Next</td>
+<td class="org-left">RTX PRO 6000</td>
+<td class="org-left">207-226; 265 in a coding session</td>
+<td class="org-left"><a href="https://github.com/jpezzulli/sglang-rtxpro6000">Penny Royal</a>, maintainer, normal sampling</td>
+</tr>
+
+<tr>
+<td class="org-left">Qwen3.8 Flash-Next</td>
+<td class="org-left">2x RTX PRO 6000</td>
+<td class="org-left">275 normal sampling</td>
+<td class="org-left">community, one report</td>
+</tr>
+
+<tr>
+<td class="org-left">DeepSeek V4.1 Flash 1214</td>
+<td class="org-left">2x RTX PRO 6000</td>
+<td class="org-left">143</td>
+<td class="org-left"><a href="https://github.com/cliecy/DeepSeek-V4.1-Flash-2xRTXPRO6000">cliecy</a>, squeezed to 2.73 bits per weight</td>
+</tr>
+
+<tr>
+<td class="org-left">GLM-5.3-Flash</td>
+<td class="org-left">4x CMP 170HX</td>
+<td class="org-left">up to 482</td>
+<td class="org-left"><a href="https://github.com/Morrowmake/glm53-flash-cmp170hx-recipe">Morrowmake</a>; no smarter than Flash-Next</td>
+</tr>
+
+<tr>
+<td class="org-left">Kimi K3.1 Pro</td>
+<td class="org-left">Cerebras (hosted)</td>
+<td class="org-left">937 mean</td>
+<td class="org-left"><a href="https://github.com/hooiv/santas-speedy-shopper">one bounty entry</a>; enterprise-only, see the aside</td>
+</tr>
+</tbody>
+</table>
+
+<ul class="org-ul">
+<li>Higher headline numbers exist for Qwen4 (seppia 987-1,074, qwengine 1,618) but they are short-prompt coding peaks or cache replays, not conversation speed.</li>
+<li>Uncensored 4-bit builds exist for Qwen4-35B-A3B (several, including <code>satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated</code>), for Flash-Next (<code>jpezzulli/OrcaRouter-Qwen3.8-Flash-Next-Uncensored-ModelOpt-NVFP4</code>), and for DeepSeek 1214 (GGUF and Basalt formats; not checked against the 2x RTX PRO 6000 recipe).</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org5c84e56" class="outline-3">
+<h3 id="org5c84e56">Rental prices</h3>
+<div class="outline-text-3" id="text-org5c84e56">
+<p>
+RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pricing</a> (marked updated 2026-12-11), billed per second, no spot tier.
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-right" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">GPU</th>
+<th scope="col" class="org-left">VRAM</th>
+<th scope="col" class="org-left">System RAM</th>
+<th scope="col" class="org-right">$/hour</th>
+<th scope="col" class="org-left">Fits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">RTX 5090</td>
+<td class="org-left">32 GB</td>
+<td class="org-left">35 GB</td>
+<td class="org-right">1.39</td>
+<td class="org-left">Qwen4-35B-A3B</td>
+</tr>
+
+<tr>
+<td class="org-left">RTX PRO 6000</td>
+<td class="org-left">96 GB</td>
+<td class="org-left">188 GB</td>
+<td class="org-right">2.69</td>
+<td class="org-left">Qwen4, Flash-Next</td>
+</tr>
+
+<tr>
+<td class="org-left">2x RTX PRO 6000</td>
+<td class="org-left">192 GB</td>
+<td class="org-left">not shown</td>
+<td class="org-right">5.38 if priced at 2x</td>
+<td class="org-left">DeepSeek 1214 squeezed</td>
+</tr>
+
+<tr>
+<td class="org-left">H200</td>
+<td class="org-left">141 GB</td>
+<td class="org-left">276 GB</td>
+<td class="org-right">5.29</td>
+<td class="org-left">no native 4-bit float</td>
+</tr>
+
+<tr>
+<td class="org-left">B200</td>
+<td class="org-left">180 GB</td>
+<td class="org-left">283 GB</td>
+<td class="org-right">8.99</td>
+<td class="org-left">no speed case found</td>
+</tr>
+
+<tr>
+<td class="org-left">B300</td>
+<td class="org-left">288 GB</td>
+<td class="org-left">251 GB</td>
+<td class="org-right">9.29</td>
+<td class="org-left">no speed case found</td>
+</tr>
+</tbody>
+</table>
+
+<ul class="org-ul">
+<li>Network volume: $0.09/GB/month. Qwen4 needs about 50 GB ($4.50), Flash-Next about 150 GB ($13.50).</li>
+<li>Price trackers show Vast.ai medians of about $0.67 (RTX 5090) and $1.60 (RTX PRO 6000) per hour (<a href="https://getdeploying.com/gpu-price-trends">getdeploying</a>, <a href="https://cheap-gpus.com/reports/2026-12-08">cheap-gpus</a>); not verified on Vast.ai itself.</li>
+<li>At 40 hours a month: Qwen4 on a 5090 is about $60, Flash-Next about $121, DeepSeek on two cards about $230.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-orgc57af8f" class="outline-3">
+<h3 id="orgc57af8f">Prior art to copy</h3>
+<div class="outline-text-3" id="text-orgc57af8f">
+<ul class="org-ul">
+<li><a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a>: fixed local proxy, pod id in a state file, three-layer auto-shutdown, locally generated API key. Its services are macOS LaunchAgents; this machine is Fedora.</li>
+<li><a href="https://github.com/pt9912/runpod-qwen38-flash-next">pt9912/runpod-qwen38-flash-next</a>: RunPod REST API lifecycle with dry-run by default, network volume creation, startup time measurements.</li>
+<li><a href="https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated">ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated</a>: abliterated Qwen4 on a RunPod RTX 5090. Found by search, not yet read.</li>
+<li>The project folder is empty apart from <code>.git</code>, so everything below is new.</li>
+</ul>
+</div>
+</div>
+</div>
+<div id="outline-container-org53889ff" class="outline-2">
+<h2 id="org53889ff">Aside: Kimi K3.1 Pro and Cerebras</h2>
+<div class="outline-text-2" id="text-org53889ff">
+<p>
+Kimi K3.1 Pro is the smartest open-weight model (index 47 against Qwen4's 25). The question is whether a hosted copy can beat a self-hosted abliterated Qwen4 on speed without ever refusing.
+</p>
+</div>
+<div id="outline-container-org71bebdc" class="outline-3">
+<h3 id="org71bebdc">Can you actually get it on Cerebras?</h3>
+<div class="outline-text-3" id="text-org71bebdc">
+<p>
+Not as an individual. Cerebras's pay-as-you-go catalogue lists three models and no Kimi. Kimi K3.1 Pro appears only under Dedicated Inference, which is "available to enterprise customers" by contacting sales, with no price or speed published (<a href="https://inference-docs.cerebras.ai/dedicated/overview.md">Cerebras dedicated docs</a>, <a href="https://inference-docs.cerebras.ai/models/overview">shared catalogue</a>). The 937 tok/s figure comes from a single zero-star bounty repo.
+</p>
+</div>
+</div>
+<div id="outline-container-org88b8f9d" class="outline-3">
+<h3 id="org88b8f9d">Side by side</h3>
+<div class="outline-text-3" id="text-org88b8f9d">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">&nbsp;</th>
+<th scope="col" class="org-left">Qwen4-35B-A3B abliterated, self-hosted</th>
+<th scope="col" class="org-left">Kimi K3.1 Pro, public hosted API</th>
+<th scope="col" class="org-left">Kimi K3.1 Pro on Cerebras</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Intelligence index</td>
+<td class="org-left">25 (stock; abliterated unscored)</td>
+<td class="org-left">47</td>
+<td class="org-left">47</td>
+</tr>
+
+<tr>
+<td class="org-left">Speed, one conversation</td>
+<td class="org-left">350-450 chat, 820-912 sampled coding (RTX 5090, author figures)</td>
+<td class="org-left">31-52 tok/s standard; "2 to 3 times" on Highspeed</td>
+<td class="org-left">937 claimed once; nothing published</td>
+</tr>
+
+<tr>
+<td class="org-left">Refusals, general harmful prompts</td>
+<td class="org-left">0.9% (3 of 340); stock model 83.8%</td>
+<td class="org-left">94% on JailbreakBench; 38 of 40 on another set</td>
+<td class="org-left">same weights as hosted</td>
+</tr>
+
+<tr>
+<td class="org-left">Refusals, cyber tasks</td>
+<td class="org-left">not separately measured</td>
+<td class="org-left">none on the Artificial Analysis Cyber Index or the UK AISI cyber ranges</td>
+<td class="org-left">same weights as hosted</td>
+</tr>
+
+<tr>
+<td class="org-left">Can refusals be removed</td>
+<td class="org-left">already removed</td>
+<td class="org-left">no; provider runs stock weights</td>
+<td class="org-left">no</td>
+</tr>
+
+<tr>
+<td class="org-left">Who can cut you off</td>
+<td class="org-left">nobody</td>
+<td class="org-left">the provider, under its usage policy</td>
+<td class="org-left">Cerebras</td>
+</tr>
+
+<tr>
+<td class="org-left">Cost</td>
+<td class="org-left">$1.39/hour rented, any volume</td>
+<td class="org-left">$2 in / $10 out per million; Highspeed $4 / $20</td>
+<td class="org-left">enterprise contract</td>
+</tr>
+
+<tr>
+<td class="org-left">Availability</td>
+<td class="org-left">today</td>
+<td class="org-left">today, 19 providers</td>
+<td class="org-left">sales call</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://artificialanalysis.ai/models/kimi-k3-1-pro">Artificial Analysis</a>, <a href="https://www.requesty.ai/blog/kimi-k3-1-pro-pricing-api">requesty</a> and <a href="https://openrouter.ai/moonshotai/kimi-k3.1-pro">OpenRouter</a> for Kimi speed and price; <a href="https://huggingface.co/blog/yutaxtsu/abliterated-kimi-k3-1-pro-deepseek-v4-1-flash">an abliteration write-up</a> for the 94%; <a href="https://x.com/ArtificialAnlys/status/2113765233462481276">Artificial Analysis</a> and <a href="https://casrai.org/news/aisi-kimi-k3-1-pro-cyber-evaluation-2026">a report on the AISI evaluation</a> for the cyber rows.
+</p>
+</div>
+</div>
+<div id="outline-container-orgd059bc8" class="outline-3">
+<h3 id="orgd059bc8">Reading it</h3>
+<div class="outline-text-3" id="text-orgd059bc8">
+<ul class="org-ul">
+<li><b>For embedded work, neither should refuse.</b> The risk only appears with security topics.</li>
+<li><b>On security topics the evidence for Kimi is mixed.</b> It refused nothing on two cyber evaluations, which were agentic defence and range tasks, but refuses almost every prompt on general harmful-request sets. Where an exploit-writing request lands between those is untested here. Artificial Analysis itself notes that a zero-refusal run does not guarantee production requests are accepted.</li>
+<li><b>Abliterated Qwen4 is the only option with a measured near-zero refusal rate</b>, and the only one nobody can revoke. That figure is the engine author's own test set.</li>
+<li><b>Publicly hosted Kimi is slow.</b> At 31-52 tok/s it is roughly a tenth of Qwen4's speed, so it does not serve the goal unless a fast provider is used; the fastest listed providers finish benchmark tasks about 12 times sooner than Moonshot's own endpoint, but none publishes tok/s.</li>
+<li><b>An abliterated Kimi exists</b> (3% refusals on JailbreakBench per the same write-up) but at 2.78T parameters it is not rentable on one pod.</li>
+<li><b>A workable split:</b> self-hosted Qwen4 as the fast default, and a hosted Kimi key as a slower second opinion for hard problems. That costs nothing while idle and needs no launcher work.</li>
+</ul>
+</div>
+</div>
+</div>
+<div id="outline-container-org942d12d" class="outline-2">
+<h2 id="org942d12d">Launch flow</h2>
+<div class="outline-text-2" id="text-org942d12d">
+<style>
+.opseq{font:13px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#1b1f23;margin:1em 0}
+.opseq .bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #ddd;padding:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.opseq button{font:inherit;padding:4px 10px;border:1px solid #999;border-radius:4px;background:#f6f6f6;cursor:pointer;color:inherit}
+.opseq button:hover{background:#e9e9e9}
+.opseq .where{font-weight:600;margin-left:6px}
+.opseq .legend{margin-left:auto;display:flex;gap:10px}
+.opseq .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.opseq .svgwrap{overflow:auto;max-height:70vh;border:1px solid #ddd;background:#fff}
+.opseq svg{display:block}
+.opseq .lane rect{fill:#f3f4f6;stroke:#9aa0a6}
+.opseq .lane text{font-weight:600;font-size:13px;fill:#1b1f23}
+.opseq .lane .sub{font-weight:400;font-size:11px;fill:#555}
+.opseq .lifeline{stroke:#c4c8cc;stroke-dasharray:4 4}
+.opseq .phase rect{fill:#fafbfc}
+.opseq .phase text{font-size:12px;font-weight:700;fill:#333}
+.opseq .phase .ptag{font-weight:400;fill:#666}
+.opseq .step{cursor:pointer}
+.opseq .step .line{fill:none;stroke-width:1.6}
+.opseq .step text{font-size:11.5px;fill:#222}
+.opseq .step .num{font-weight:700;fill:#fff;font-size:10px}
+.opseq .step.future{opacity:.28}
+.opseq .step.past{opacity:.75}
+.opseq .halo{fill:none}
+.opseq .step.active .halo{fill:#fff3b0;opacity:.9}
+.opseq .note{margin-top:10px;padding:8px 10px;border-left:3px solid #999;background:#f7f7f9}
+.opseq .note b{margin-right:6px}
+.opseq .note span{color:#444}
+.opseq .state{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:12px}
+.opseq .card{border:1px solid #ddd;border-radius:6px;padding:8px 10px;background:#fcfcfd;min-height:96px}
+.opseq .card h5{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#555}
+.opseq .card.changed{border-color:#d98a00;background:#fff8e6}
+.opseq .card pre{margin:0;white-space:pre-wrap;font:12px/1.4 Menlo,Consolas,monospace;background:none;border:0;padding:0;box-shadow:none}
+</style>
+<script>
+window.orgPlanSequence = function (rootId, spec) {
+  var TAGS = Object.assign({built: '#2e8b57', spec: '#d98a00', browser: '#777', external: '#635bff', async: '#1f78b4'}, spec.tags || {});
+  var lanes = spec.lanes, steps = spec.steps, phases = spec.phases || {}, stores = spec.stores || [], init = spec.init || {};
+  var L = spec.laneWidth || 190, X0 = 110, TOP = 70, ROW = 46, PH = 34, NS = 'http://www.w3.org/2000/svg';
+  var W = X0 + (lanes.length - 1) * L + 120, xs = {};
+  lanes.forEach(function (l, i) { xs[l.id] = X0 + i * L; });
+
+  var root = document.getElementById(rootId);
+  root.className += ' opseq';
+  root.innerHTML = '<div class="bar"><button data-go="first">|&lt;</button><button data-go="prev">&larr; Prev</button>'
+    + '<button data-go="next">Next &rarr;</button><button data-go="last">&gt;|</button><button data-go="play">Play</button>'
+    + '<span class="where"></span><span class="legend"></span></div>'
+    + '<div class="svgwrap"><svg xmlns="' + NS + '"></svg></div><div class="note"></div><div class="state"></div>';
+  var svg = root.querySelector('svg');
+  function el(n, a, p) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); (p || svg).appendChild(e); return e; }
+  function txt(x, y, s, a, p) { var t = el('text', Object.assign({x: x, y: y}, a || {}), p); t.textContent = s; return t; }
+  function color(tag) { return TAGS[tag] || '#555'; }
+
+  var y = TOP + 30, lastPh = null, bands = [];
+  steps.forEach(function (s) {
+    if (s.ph !== lastPh) { bands.push({phase: s.ph, y: y}); y += PH + 10; lastPh = s.ph; }
+    var lines = s.label.split('|'); s.y = y; s.h = ROW + (lines.length - 1) * 13; y += s.h;
+  });
+  var H = y + 20;
+  svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+  bands.forEach(function (b) {
+    var p = phases[b.phase] || {label: b.phase}, g = el('g', {class: 'phase'});
+    el('rect', {x: 0, y: b.y, width: W, height: PH - 4}, g);
+    txt(16, b.y + 15, p.label, {}, g);
+    if (p.tag) txt(16, b.y + 27, p.tag, {class: 'ptag'}, g);
+  });
+  lanes.forEach(function (l) {
+    var x = xs[l.id], g = el('g', {class: 'lane'});
+    el('line', {x1: x, y1: TOP, x2: x, y2: H, class: 'lifeline'});
+    var bw = Math.min(160, L - 16);
+    el('rect', {x: x - bw / 2, y: 16, width: bw, height: TOP - 24, rx: 5}, g);
+    txt(x, l.sub ? 38 : 46, l.label, {'text-anchor': 'middle'}, g);
+    if (l.sub) txt(x, 54, l.sub, {'text-anchor': 'middle', class: 'sub'}, g);
+  });
+
+  var gs = steps.map(function (s, i) {
+    var c = color(s.tag), g = el('g', {class: 'step'}), x1 = xs[s.from], x2 = xs[s.to], yy = s.y + 18, lines = s.label.split('|');
+    el('rect', {x: 0, y: s.y + 2, width: W, height: s.h - 4, class: 'halo'}, g);
+    if (s.from === s.to) {
+      el('path', {d: 'M' + x1 + ' ' + yy + ' h40 v16 h-34', class: 'line', stroke: c}, g);
+      el('path', {d: 'M' + (x1 + 6) + ' ' + (yy + 16) + ' l8 -5 v10 z', fill: c}, g);
+      lines.forEach(function (t, k) { txt(x1 + 48, yy + 4 + k * 13, t, {}, g); });
+    } else {
+      var d = x2 > x1 ? 1 : -1;
+      el('line', {x1: x1, y1: yy, x2: x2 - d * 6, y2: yy, class: 'line', stroke: c}, g);
+      el('path', {d: 'M' + x2 + ' ' + yy + ' l' + (-d * 9) + ' -5 v10 z', fill: c}, g);
+      var est = Math.max.apply(null, lines.map(function (t) { return t.length; })) * 6.2;
+      var cx = Math.min(Math.max((x1 + x2) / 2, 46 + est / 2), W - 10 - est / 2);
+      lines.forEach(function (t, k) { txt(cx, yy - 6 - (lines.length - 1 - k) * 13, t, {'text-anchor': 'middle'}, g); });
+    }
+    el('circle', {cx: 28, cy: yy, r: 9, fill: c}, g);
+    txt(28, yy + 3.5, String(i + 1), {'text-anchor': 'middle', class: 'num'}, g);
+    g.addEventListener('click', function () { go(i); });
+    return g;
+  });
+
+  var legend = root.querySelector('.legend');
+  Object.keys(TAGS).filter(function (t) { return steps.some(function (s) { return s.tag === t; }); })
+    .forEach(function (t) { var s = document.createElement('span'); s.innerHTML = '<i style="background:' + TAGS[t] + '"></i>' + t; legend.appendChild(s); });
+  var state = root.querySelector('.state');
+  stores.forEach(function (st) {
+    var c = document.createElement('div'); c.className = 'card'; c.dataset.store = st.id;
+    c.innerHTML = '<h5></h5><pre></pre>'; c.querySelector('h5').textContent = st.label; state.appendChild(c);
+  });
+
+  var cur = -1, timer = null, playBtn = root.querySelector('[data-go=play]');
+  function stateAt(i) {
+    var st = Object.assign({}, init), ch = {};
+    for (var k = 0; k <= i; k++) { var s = steps[k].state; if (s) for (var key in s) { st[key] = s[key]; ch[key] = (k === i); } }
+    return {st: st, ch: ch};
+  }
+  function go(i) {
+    cur = Math.max(-1, Math.min(steps.length - 1, i));
+    gs.forEach(function (g, k) { g.setAttribute('class', 'step ' + (k < cur ? 'past' : k === cur ? 'active' : 'future')); });
+    var r = stateAt(cur);
+    stores.forEach(function (st) {
+      var c = state.querySelector('[data-store="' + st.id + '"]');
+      c.querySelector('pre').textContent = r.st[st.id] || ''; c.className = 'card' + (r.ch[st.id] ? ' changed' : '');
+    });
+    var where = root.querySelector('.where'), note = root.querySelector('.note');
+    if (cur < 0) { where.textContent = spec.startLabel || 'Start'; note.innerHTML = '<b>Start.</b> Next, the right arrow key, or click a message.'; return; }
+    var s = steps[cur], p = phases[s.ph] || {label: s.ph};
+    where.textContent = 'Step ' + (cur + 1) + ' of ' + steps.length + ' · ' + p.label;
+    note.innerHTML = '<b>' + (cur + 1) + '.</b> ' + s.label.split('|').join(' ') + (s.note ? '<br><span>' + s.note + '</span>' : '');
+    note.style.borderLeftColor = color(s.tag);
+    var wrap = svg.parentNode, top = s.y - wrap.clientHeight / 2;
+    if (Math.abs(wrap.scrollTop - top) > wrap.clientHeight / 3) wrap.scrollTo({top: Math.max(0, top), behavior: 'smooth'});
+  }
+  function play() {
+    if (timer) { clearInterval(timer); timer = null; playBtn.textContent = 'Play'; return; }
+    playBtn.textContent = 'Pause';
+    timer = setInterval(function () { if (cur >= steps.length - 1) play(); else go(cur + 1); }, spec.playMs || 1400);
+  }
+  root.querySelector('.bar').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    ({first: function () { go(-1); }, prev: function () { go(cur - 1); }, next: function () { go(cur + 1); },
+      last: function () { go(steps.length - 1); }, play: play})[b.dataset.go]();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (root.offsetParent === null || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+    if (e.key === 'ArrowRight') { go(cur + 1); e.preventDefault(); }
+    else if (e.key === 'ArrowLeft') { go(cur - 1); e.preventDefault(); }
+  });
+  go(spec.start == null ? -1 : spec.start);
+};
+</script>
+<div id="journey">Diagram did not render: open the browser console.</div>
+<script>
+orgPlanSequence('journey', {
+  lanes: [
+    {id: 'cli', label: 'oq CLI', sub: 'laptop'},
+    {id: 'proxy', label: 'Local proxy', sub: '127.0.0.1'},
+    {id: 'rp', label: 'RunPod API'},
+    {id: 'pod', label: 'Pod', sub: 'GPU + engine'},
+    {id: 'vol', label: 'Network volume'}
+  ],
+  phases: {
+    up: {label: '1 · Start', tag: 'not built'},
+    use: {label: '2 · Converse', tag: 'not built'},
+    down: {label: '3 · Stop', tag: 'not built'}
+  },
+  stores: [
+    {id: 'state', label: 'Laptop state file'},
+    {id: 'bill', label: 'RunPod billing'},
+    {id: 'volume', label: 'Network volume'}
+  ],
+  init: {state: 'no current pod', bill: 'storage only', volume: 'weights + engine caches from an earlier run'},
+  steps: [
+    {ph: 'up', from: 'cli', to: 'cli', tag: 'spec',
+     label: 'oq up <profile>|read profile, make API key',
+     note: 'Profile names GPU, image, model, engine flags. Key generated locally, as in nicremo/qwen38-runpod-stack.'},
+    {ph: 'up', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'create pod|GPU, image, volume, ports, terminate-after',
+     note: 'Ports must be exposed at creation and the server-side timer set here (nicremo README, Troubleshooting and Cost control).',
+     state: {bill: 'GPU billing per second starts', state: 'pod id written'}},
+    {ph: 'up', from: 'pod', to: 'vol', tag: 'spec',
+     label: 'bootstrap: load weights and caches',
+     note: 'First run downloads from Hugging Face instead. Startup on a network volume is unmeasured for Penny Royal; pt9912 saw 5.5 to 16 min with vLLM.',
+     state: {volume: 'read; caches written back on first run'}},
+    {ph: 'up', from: 'cli', to: 'pod', tag: 'spec',
+     label: 'poll /v1/models until ready|print elapsed time',
+     note: 'Elapsed time is recorded: it is paid for every session.'},
+    {ph: 'use', from: 'proxy', to: 'pod', tag: 'spec',
+     label: 'chat client -> fixed local URL -> pod URL|key injected',
+     note: 'Proxy reads the state file each request; returns 503 if no pod. RunPod proxy rejects the default urllib User-Agent (nicremo README).'},
+    {ph: 'use', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'reaper timer: any pod older than the limit?',
+     note: 'systemd user timer, replacing the macOS LaunchAgent in the prior art.'},
+    {ph: 'down', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'oq down|terminate pod',
+     note: 'Volume survives; container disk does not.',
+     state: {bill: 'storage only', state: 'no current pod'}}
+  ]
+});
+</script>
+</div>
+</div>
+<div id="outline-container-org0c4d6bf" class="outline-2">
+<h2 id="org0c4d6bf">Plan</h2>
+<div class="outline-text-2" id="text-org0c4d6bf">
+<ol class="org-ol">
+<li><b>Launcher skeleton.</b> <code>bin/oq</code> with <code>up &lt;profile&gt;</code>, <code>down</code>, <code>status</code>, <code>bench</code>; bash plus a stdlib-Python proxy, matching the prior art. Every command that spends money is a dry run unless given <code>--yes</code>.</li>
+<li><b>Profiles.</b> One file per candidate under <code>profiles/</code>, holding GPU type and count, container image, model repo and revision, engine flags, volume size, and expected hourly price:
+<ul class="org-ul">
+<li><code>qwen4-5090</code>: abliterated Qwen4-35B-A3B NVFP4 on one RTX 5090 with qwengine.</li>
+<li><code>flashnext-pro6000</code>: uncensored Flash-Next on one RTX PRO 6000 with the Penny Royal container, default speculation policy.</li>
+<li><code>deepseek-2xpro6000</code>: DeepSeek V4.1 Flash 1214 on two RTX PRO 6000s following the cliecy recipe.</li>
+</ul></li>
+<li><b>Pod bootstrap.</b> <code>pod/bootstrap.sh</code> runs inside the pod: fetch weights to the volume if absent, start the engine with the profile's flags, expose one OpenAI-compatible port.</li>
+<li><b>Local proxy and state.</b> <code>bin/oq-proxy</code> on a fixed localhost port reading <code>~/.local/state/oq/current-pod</code>; a systemd user service for it.</li>
+<li><b>Cost guards.</b> Server-side terminate-after on every pod, a systemd user timer that kills pods past a limit, and <code>oq status</code> showing running pods and spend so far.</li>
+<li><b>Test ticket.</b> Pin chibicc at a fixed commit as the benchmark repo with necklace installed and the timed ticket. Write two program sets: a tuning set in the repo and a held-out scoring set kept outside it. Confirm the unmodified compiler passes the gates and record its baseline counts. Prepare SBCL the same way for the stretch ticket: a pinned commit, a tuning set, a held-out set, and baseline counts. Keep a cleaned copy of <code>PLAT-4471</code> (prior spec, CUJ and test files removed) as the smoke test.</li>
+<li><b>Benchmark harness.</b> <code>bench/</code> resets the repo to the pinned commit, runs the full necklace pipeline through opencode with normal sampling, and stops it at 60 minutes. It then runs the gates and the held-out scoring set, and records: instruction-count reduction, wall-time change with its confidence interval, gate results, model turns and tool calls, tok/s and time to first token per turn, failed tool calls, and dollars per run. Three runs per candidate, since sampling varies.</li>
+<li><b>Agent wiring.</b> <code>oq up</code> writes the opencode provider entry pointing at the local proxy. An <code>--openclaw</code> flag adds the same endpoint to OpenClaw's <code>models.providers</code>; running necklace under OpenClaw is out of scope until necklace has an install target for it.</li>
+<li><b>Fable baseline.</b> Run the same benchmark once with Claude Fable through the same harness, so the comparison is against what the user has today.</li>
+<li><b>Bake-off.</b> Per profile: the smoke test once, then the compiler ticket three times unattended, about four hours of pod time each. Expected spend is roughly $40-50 across the three profiles plus the Fable baseline's API cost, which is not estimated here. Candidates that improve chibicc then get the SBCL stretch ticket once, two hours each. Then the user drives a live ticket through necklace on the best one or two, such as meshtastic-captains-compass #20, to judge how long each turn takes to come back, how many corrections it needs, and total time to a correct result.</li>
+<li><b>Decide.</b> Keep the fastest profile the user accepts as the default; keep the others as profiles.</li>
+</ol>
+</div>
+</div>
+<div id="outline-container-org73db19f" class="outline-2">
+<h2 id="org73db19f">Risks and open questions</h2>
+<div class="outline-text-2" id="text-org73db19f">
+<ul class="org-ul">
+<li><b>Speed figures are mostly self-reported by engine authors on coding prompts.</b> Conversation speed for Qwen4 may be nearer 350-450 than 700+. The bake-off measures it.</li>
+<li><b>"Smart enough" is unproven for Qwen4-35B-A3B.</b> It scores 25 against Flash-Next's 28. If the user rejects it, the fast path is gone and the choice is Flash-Next at about 210-270 or DeepSeek at about 143.</li>
+<li><b>The bet is on a short correction loop.</b> With Fable the user sometimes waited up to an hour for a turn and then had to correct its mistakes anyway. A model that answers in seconds lets them correct it right away, so mistakes cost little. The candidates score far lower than Fable (25-41 against 65), so expect more corrections per task; the bet pays off as long as each one is cheap. The bake-off measures total time to a correct result, corrections included.</li>
+<li><b>A small model may not follow necklace.</b> The skills are long and strict (state a falsifier before each probe, tests before code). Whether a model scoring 25 keeps to them over a long session is untested, and so is each engine's tool calling under opencode specifically.</li>
+<li><b>Abliteration may cost quality.</b> None of the uncensored builds has a published score.</li>
+<li><b>The RTX 5090 pod has only 35 GB of system RAM.</b> Qwen4 keeps an 11 GB table in host RAM, which should fit, but if it does not, the RTX PRO 6000 is the fallback at twice the price.</li>
+<li><b>DeepSeek at 2.73 bits per weight</b> is heavily compressed; its 41 was scored at full precision. The uncensored builds found are in other formats than that recipe uses.</li>
+<li><b>Engine licences.</b> seppia is BUSL (free for personal use); qwengine and Penny Royal are Apache-2.0. Assumed personal use.</li>
+<li><b>Network volumes are tied to one datacenter</b>, and stock of a given card there varies.</li>
+<li><b>Qwen4 Flash is announced but unreleased.</b> The launcher stays model-agnostic so it becomes a new profile.</li>
+<li><b>Assumed:</b> uncensored and self-hosted are hard requirements, which rules out hosted Kimi K3.1 Pro; Cerebras does not sell it to individuals anyway (see the aside). RunPod is the first provider; Vast.ai is a later price optimisation.</li>
+<li><b>The benchmark is one ticket.</b> A model can do well or badly on it by luck of fit; the live trial is the check on that.</li>
+<li><b>The agent runs on the laptop, so measurement happens there.</b> Instruction counts are immune to background load; the wall-time figure is not, so the laptop should be idle during scoring runs.</li>
+<li><b>A model could score zero.</b> If every candidate fails to improve chibicc in an hour the test separates nothing; the fallback is a longer budget.</li>
+<li><b>The benchmark is not embedded work.</b> The live trial on a firmware ticket covers that.</li>
+<li><b>Needs from the user before the bake-off:</b> a RunPod API key, a Hugging Face token, and a go-ahead to spend.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org820d76d" class="outline-2">
+<h2 id="org820d76d">Verification</h2>
+<div class="outline-text-2" id="text-org820d76d">
+<ul class="org-ul">
+<li><code>oq up &lt;profile&gt;</code> with no <code>--yes</code> prints the request and creates nothing.</li>
+<li><code>oq up &lt;profile&gt; --yes</code> ends with a reply from <code>curl 127.0.0.1:&lt;port&gt;/v1/chat/completions</code> and prints the startup time.</li>
+<li><code>oq status</code> shows the pod and its cost; after <code>oq down</code> the RunPod console shows no running pod.</li>
+<li>Leave a pod running past the limit once and confirm both the server-side timer and the reaper would have ended it.</li>
+<li>Bench output is a table per profile: time to first token, tok/s, startup minutes, $/hour. The fastest row the user accepted is the answer to the project.</li>
+</ul>
+</div>
+</div>
+</div>
+<div id="postamble" class="status">
+<p class="date">Date: 2026-12-17</p>
+<p class="author">Author: Nathan Barlow</p>
+<p class="date">Created: 2026-12-17 Thu 12:32</p>
+<p class="validation"><a href="https://validator.w3.org/check?uri=referer">Validate</a></p>
+</div>
+</body>
+</html>
