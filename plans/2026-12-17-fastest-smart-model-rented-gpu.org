@@ -1,13 +1,167 @@
-#+TITLE: Fastest smart-enough model on a rented GPU
+#+TITLE: One-click abliterated Qwen4 on a rented GPU
 #+OPTIONS: toc:2 num:nil ^:nil
-#+DATE: 2026-12-17
+#+DATE: 2026-12-21
 #+SETUPFILE: ~/.claude/skills/org-plan/themes/default.setup
 
 * Goal
-Get one interactive conversation answering as fast as possible from an uncensored open model that is smart enough for planning technology projects, on a GPU rented only while in use, and know what that costs per hour. The earlier answer assumed Qwen3.8 Flash-Next on one RTX PRO 6000. Research for this plan shows the *model* choice moves speed by 3-4x and the GPU choice barely moves it, so the plan is a model-agnostic launcher plus a short paid bake-off of three candidates, with the user judging which is smart enough.
+Build the Qwen4 version of [[https://github.com/nicremo/qwen38-runpod-stack][nicremo/qwen38-runpod-stack]]: one command rents a GPU, puts abliterated Qwen4-35B-A3B on it, and gives opencode a fixed local URL; one command turns it off. Nothing else is in scope. The bake-off, the other models, the benchmarks and everything else from the earlier plan are parked under [[*Deferred][Deferred]] at the end of this file.
+
+Planning only. Nothing is built until this is approved.
+
+* Prior art
+Every repo this plan draws on, and what it takes from each. Only the two marked *example* were named by the user as the project's prior art; the rest were found while researching.
+
+| Repo | What it is | What we take |
+|---+---+---|
+| [[https://github.com/nicremo/qwen38-runpod-stack][nicremo/qwen38-runpod-stack]] (*example*, MIT) | one command: RunPod RTX PRO 6000, abliterated Qwen3.8-27B on SGLang, wired into a local agent | the whole shape: launcher, bootstrap script passed to a stock image through the pod's environment, fixed local proxy, three-layer cost guard, locally generated API key |
+| [[https://github.com/jpezzulli/sglang-rtxpro6000][jpezzulli/sglang-rtxpro6000]] (*example*, Apache-2.0) | "Penny Royal", a runtime for Qwen3.8 Flash-Next on one RTX PRO 6000 | nothing in this phase; it is the engine for the deferred Flash-Next profile |
+| [[https://github.com/satellitedown/qwengine][satellitedown/qwengine]] (Apache-2.0, 277 stars, pushed 2026-12-20) | C++/CUDA engine for Qwen4-35B-A3B; ships the abliterated NVFP4 checkpoint | the engine and the model |
+| [[https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated][ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated]] (no licence, 0 stars) | the same model, engine, GPU and cloud as this plan, driven by a =pod.py= CLI over an SSH tunnel | proof it works and its measurements; the exact =qwengine-serve= flags; no code, since it has no licence |
+| [[https://github.com/pt9912/runpod-qwen38-flash-next][pt9912/runpod-qwen38-flash-next]] | RunPod lifecycle scripts for Flash-Next on vLLM | dry-run by default, network-volume handling, the warning that a crashed pod restarts in a loop and keeps billing |
+| [[https://github.com/satellitedown/flash-next-abliterated-fngine][satellitedown/flash-next-abliterated-fngine]] (Apache-2.0) | menu installer that pins one engine commit and one model revision and checksum-verifies | the pinning discipline |
+| [[https://github.com/maarco/strata-runpod][maarco/strata-runpod]], [[https://github.com/prilojject/runpod-qwen4-webui-template][prilojject/runpod-qwen4-webui-template]], [[https://github.com/cjemorton/qwen4-vllm-serverless][cjemorton/qwen4-vllm-serverless]], [[https://github.com/donvito/runpod-b300-qwen4-35b-a3b][donvito/runpod-b300-qwen4-35b-a3b]] | other Qwen-on-RunPod repos found by search | nothing; listed for completeness, not read |
 
 * Findings
-** What sets single-conversation speed
+** How the example works
+Read from the repo's scripts, not just its README.
+- *Launch.* =create-templates.sh= makes a RunPod template from a stock image; the bootstrap script travels base64-encoded in an environment variable and is decoded and run as the container's start command. No custom image is published.
+- *Bootstrap.* =scripts/bootstrap-sglang-openwebui.sh= runs in the pod: downloads the weights to =/workspace=, writes a start script, launches the server with an API key.
+- *Fixed URL.* =bin/qwen38-proxy= listens on =127.0.0.1:8388=, reads the pod id from =~/.runpod/current-pod= and the key from =~/.runpod/qwen38.key=, and forwards to =https://<pod>-8000.proxy.runpod.net=. It sends a browser User-Agent because RunPod's edge returns 403 to Python's default, and answers 503 when no pod is running.
+- *Cost guard.* =bin/rp= adds =--terminate-after= to every =runpodctl pod create=. =bin/runpod-reaper= runs every 10 minutes and kills pods older than an hour unless named =keep-*=. Its docs note that RunPod never reports the timer back, so the reaper is kept as a second line.
+- *What does not carry over.* It targets a different model and engine, its services are macOS LaunchAgents, and it hardcodes =/opt/homebrew/bin/runpodctl= and BSD =date= flags. This machine is Fedora.
+
+** qwengine and the model
+- *Model.* =satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated= v3. The engine author reports 0.9% refusals (3 of 340) against 83.8% for the stock model, by editing 7 matrices and leaving the rest byte-identical. About 47 GB to download with its draft model, per the ls-ads README.
+- *Server.* =qwengine-serve= takes =--model-dir=, =--dflash-dir=, =--host=, =--port=, =--api-key=, =--ctx=, =--kv=, =--dense=, =--prefill-chunk= and =--spec= (seen in ls-ads's =deploy/start.sh=). It serves OpenAI and Anthropic APIs on one port, default 8004.
+- *Build.* CMake with the =install= preset and CUDA architecture =120a=; a bootstrap script fetches a private CUDA toolkit, so no system CUDA install is needed (seen in ls-ads's =Dockerfile=).
+- *Needs.* At least 24 GB VRAM, NVIDIA driver 580 or newer, at least 32 GB RAM with 64 GB recommended on 24-32 GB cards.
+- *Speed on an RTX 5090, author's figures.* 405 tok/s with no speculation; 820-912 tok/s on sampled coding turns with the DFlash2 drafter; model load about 2 seconds.
+- *One real deployment.* ls-ads reports first readiness about 4 minutes after allocation on a Secure Cloud RTX 5090, first download included, using a prebuilt image and a 75 GB volume. They tested at a 32,768-token context only.
+
+** RunPod
+- RTX 5090 on Secure Cloud: 32 GB VRAM, 35 GB RAM, 9 vCPUs, $1.39/hour, billed per second ([[https://www.runpod.io/pricing][pricing page]], marked updated 2026-12-11).
+- Network volume: $0.09/GB/month, so 75 GB is $6.75/month. It lives in one datacenter and the pod must be created there.
+- ls-ads hit HTTP 400 on create when stock ran out, and succeeded on retry.
+
+** This machine
+- Present: =ssh=, =podman=, =jq=, =python3=, =systemctl=, an ed25519 SSH key.
+- Missing: =runpodctl=, =opencode=, =bd=.
+- The project repo holds only =LICENSE= and =plans/=.
+
+* Launch flow
+#+INCLUDE: "~/.claude/skills/org-plan/diagrams/sequence.html" export html
+#+BEGIN_EXPORT html
+<div id="journey">Diagram did not render: open the browser console.</div>
+<script>
+orgPlanSequence('journey', {
+  lanes: [
+    {id: 'cli', label: 'oq CLI', sub: 'laptop'},
+    {id: 'proxy', label: 'Local proxy', sub: '127.0.0.1'},
+    {id: 'rp', label: 'RunPod API'},
+    {id: 'pod', label: 'Pod', sub: 'RTX 5090'},
+    {id: 'vol', label: 'Network volume'}
+  ],
+  phases: {
+    up: {label: '1 · Start', tag: 'not built'},
+    use: {label: '2 · Use', tag: 'not built'},
+    down: {label: '3 · Stop', tag: 'not built'}
+  },
+  stores: [
+    {id: 'state', label: 'Laptop state'},
+    {id: 'bill', label: 'RunPod billing'},
+    {id: 'volume', label: 'Network volume'}
+  ],
+  init: {state: 'no current pod, no key', bill: 'volume only', volume: 'engine build + model from an earlier run, or empty'},
+  steps: [
+    {ph: 'up', from: 'cli', to: 'cli', tag: 'spec',
+     label: 'oq up|read config, generate API key',
+     note: 'Key is made locally and never committed, as in the example (README, Security).',
+     state: {state: 'key file written'}},
+    {ph: 'up', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'create pod: RTX 5090, stock image, volume,|port 8004, bootstrap in env, terminate-after',
+     note: 'Same mechanism as create-templates.sh in the example. Ports and timer must be set at creation.',
+     state: {bill: 'GPU billing per second starts', state: 'pod id written'}},
+    {ph: 'up', from: 'pod', to: 'vol', tag: 'spec',
+     label: 'bootstrap: reuse or build qwengine,|reuse or download model',
+     note: 'First run builds the engine and downloads about 47 GB. Build time on a pod is unmeasured.',
+     state: {volume: 'engine build + model cached'}},
+    {ph: 'up', from: 'pod', to: 'pod', tag: 'spec',
+     label: 'qwengine-serve --api-key ... --port 8004',
+     note: 'Flags as used in ls-ads deploy/start.sh.'},
+    {ph: 'up', from: 'cli', to: 'pod', tag: 'spec',
+     label: 'poll /health until ready|print elapsed time',
+     note: 'Startup is paid for every session, so it is always reported.'},
+    {ph: 'use', from: 'proxy', to: 'pod', tag: 'spec',
+     label: 'opencode -> fixed local URL -> pod URL|key injected',
+     note: 'Port of bin/qwen38-proxy from the example: reads the state file per request, 503 if no pod, browser User-Agent.'},
+    {ph: 'use', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'reaper timer: any pod past its window?',
+     note: 'systemd user timer in place of the example LaunchAgent.'},
+    {ph: 'down', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'oq down|terminate pod',
+     note: 'Volume survives; container disk does not.',
+     state: {bill: 'volume only', state: 'no current pod, key removed'}}
+  ]
+});
+</script>
+#+END_EXPORT
+
+* Plan
+All new files; the repo is empty. Bash for the launcher and bootstrap, stdlib Python for the proxy and reaper, as in the example.
+
+1. *Config.* =oq.env.example= with every knob in one place: datacenter, volume id, GPU type, default window, the pinned qwengine commit, the pinned model revision, context size, local port. The real =oq.env= is gitignored.
+2. *Pod bootstrap.* =pod/bootstrap.sh=, run inside a stock Ubuntu image. It refuses to start without the volume mounted. It builds qwengine at the pinned commit into the volume, or reuses the build if one for that commit is already there. It downloads the model to the volume, or reuses it. Then it starts =qwengine-serve= with the API key, the DFlash2 drafter and =--ctx auto=. On a failed start it exits instead of looping.
+3. *Launcher.* =bin/oq= with these commands. Anything that spends money prints what it would do and stops unless given =--yes=.
+   - =oq doctor=: checks =runpodctl= is installed and logged in, the config is filled in, the volume exists.
+   - =oq volume-create=: one-time 75 GB volume in the chosen datacenter.
+   - =oq up [hours]=: generates the key, creates the pod with the bootstrap in its environment and a server-side terminate-after (default 2 hours), records the pod id, waits for =/health=, prints how long startup took.
+   - =oq status=: running pods, age, cost so far.
+   - =oq logs=: the bootstrap and server log.
+   - =oq down=: terminates the pod and clears local state.
+   - =oq smoke=: lists models, streams a completion, makes one tool call, prints tok/s.
+4. *Local proxy.* =bin/oq-proxy=, a port of the example's proxy, on a fixed localhost port. =systemd/oq-proxy.service= as a user unit.
+5. *Reaper.* =bin/oq-reaper= with =systemd/oq-reaper.service= and =.timer=, every 10 minutes, same =keep-= rule as the example.
+6. *opencode wiring.* =oq opencode= adds one provider entry pointing at the local proxy. It merges into the existing config and changes nothing else.
+7. *README.* Prerequisites (=runpodctl=, a RunPod API key, opencode), the one-time setup, daily use, costs, and the prior-art table above.
+
+* Risks and open questions
+- *Building qwengine on the pod is untested.* The example and ls-ads both avoid it: one uses a stock engine image, the other a prebuilt one. If the on-pod build is slow or fragile, the fallback is building an image with =podman= and publishing it, which means a public container image under the user's account.
+- *35 GB of system RAM is under qwengine's 64 GB recommendation.* ls-ads ran on this pod type, but only at a 32K context. If a large context fails, the fallback is an RTX PRO 6000 at $2.69/hour.
+- *Context size is unproven.* qwengine claims a full 256K fits on a 32 GB card; the one real deployment used 32K. opencode with necklace will want far more than 32K.
+- *RunPod's HTTP proxy with long streamed replies is unverified.* The example relies on it. If it cuts streams, the fallback is the SSH tunnel ls-ads uses.
+- *The server-side timer cannot be read back*, per the example's own docs. The reaper covers it only while the laptop is awake.
+- *qwengine moves fast* (pushed yesterday). The commit and model revision are pinned; updating is a deliberate edit.
+- *RTX 5090 stock varies by datacenter*, and the volume locks the choice in.
+- *The abliterated checkpoint's quality figures are the author's own.*
+- *opencode's provider config format* is from memory and will be checked against its docs when step 6 is built.
+- *Needs from the user before the first real run:* install =runpodctl= and log in, pick a datacenter with RTX 5090 stock, and a go-ahead to spend. A Hugging Face token is optional; the model is public.
+
+* Verification
+- =oq up= with no =--yes= prints the pod request and creates nothing.
+- =oq up --yes= ends with the startup time, and =oq smoke= passes all three checks through the local proxy.
+- A second =oq up --yes= after =oq down= reuses the cached build and model; compare the two startup times.
+- =oq status= shows the pod and its cost; after =oq down= the RunPod console shows no pod.
+- =OQ_REAPER_DRY_RUN=1 oq-reaper= logs what it would kill.
+- With no pod running, a request to the local proxy returns 503 with a readable message.
+- opencode lists the model and completes one edit in a scratch repo.
+
+* Deferred
+Parked on 2026-12-21 at the user's direction. None of this is being built now; it is kept so the reasoning is not lost.
+
+- The bake-off of several models, and the Flash-Next and DeepSeek profiles.
+- Turning the launcher into a multi-profile tool.
+- All benchmarks: the chibicc and SBCL tickets, the web-backend idea, the =sonic= option, the Fable baseline, and running necklace end to end.
+- OpenClaw wiring.
+- Hosted Kimi K3.1 Pro as a second opinion.
+- Other rental providers.
+
+The sections below are the earlier plan, unchanged apart from being moved here.
+
+** Earlier goal
+Get one interactive conversation answering as fast as possible from an uncensored open model that is smart enough for planning technology projects, on a GPU rented only while in use, and know what that costs per hour. The earlier answer assumed Qwen3.8 Flash-Next on one RTX PRO 6000. Research for this plan shows the *model* choice moves speed by 3-4x and the GPU choice barely moves it, so the plan is a model-agnostic launcher plus a short paid bake-off of three candidates, with the user judging which is smart enough.
+
+** Earlier findings
+*** What sets single-conversation speed
 tok/s = decode steps per second x tokens accepted per step.
 
 - *Steps per second* is limited by how many bytes of weights each token must read, so it scales with *active* parameters and bits per weight, not total model size. Qwen4-35B-A3B activates 3B parameters per token; Flash-Next activates 6B ([[https://github.com/lifeidle/qwen4-flash-air-forecast][Qwen4 Flash forecast, citing the Qwen blog]]).
@@ -17,7 +171,7 @@ tok/s = decode steps per second x tokens accepted per step.
 
 Consequence: pick the smallest Blackwell card that holds the whole model, then spend effort on model and engine.
 
-** The workload is necklace, not chat
+*** The workload is necklace, not chat
 The user's [[https://github.com/soniccyclone/necklace][necklace]] skills make the model check itself against running code instead of reasoning from source. That changes what "fast" has to mean.
 
 - *How it self-corrects.* =necklace-spec= researches a ticket by running probes in a REPL, each with a stated result that would prove it wrong, for about three rounds (~skills/necklace-spec/SKILL.md~). =necklace-beads= writes each slice's tests first, watches them fail, then implements until they pass (~skills/necklace-beads/SKILL.md~).
@@ -28,7 +182,7 @@ The user's [[https://github.com/soniccyclone/necklace][necklace]] skills make th
 - *The harness is opencode* (confirmed by the user). necklace installs into Claude Code, Cursor, Copilot and opencode.
 - *OpenClaw may follow.* It takes an OpenAI-compatible endpoint as a custom provider under =models.providers= in =~/.openclaw/openclaw.json=, with =api: "openai-completions"= and a =baseUrl= ([[https://docs.openclaw.ai/concepts/model-providers/custom-providers][OpenClaw docs]], read via search summary only). necklace has no OpenClaw install target today.
 
-** Choosing the test ticket
+*** Choosing the test ticket
 The earlier draft used the fixture in the necklace repo. It is not good enough to decide the project on.
 
 *What the fixture is.* =PLAT-4471=, "Bulk transaction export fails for large tenants", at ~.necklace/2026-07-30-skills/repl/repl-beads/~: a 17-line Python =export_csv= that buffers every row, a fake database, and a ticket that deliberately leaves open whether memory or a 30-second gateway timeout fails first.
@@ -95,7 +249,7 @@ Run only for candidates that score on chibicc, with a two-hour budget.
 - *The loop is slow.* Each measurement means bringing the stack up and running load for minutes, so tool time swamps model time and model speed stops showing.
 - *The score is noisier.* It can be made objective (error rate and tail latency under a hidden load test with a replica killed mid-run), but results vary run to run far more than instruction counts do.
 
-** Intelligence: no open model scores near Opus
+*** Intelligence: no open model scores near Opus
 Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch agent on 2026-12-17. Abliterated variants are not scored anywhere.
 
 | Model | Index | Total params | Open weights |
@@ -116,7 +270,7 @@ Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch 
 - Qwen4-35B-A3B (released 2026-12-03) is within 3 points of Flash-Next. A community cross-evaluation even puts it ahead ([[https://github.com/lifeidle/qwen4-35b-a3b-benchmarks][lifeidle benchmarks]], marked directional only).
 - The only open model well above Flash-Next that is rentable on one pod is DeepSeek V4.1 Flash 1214.
 
-** Speed: single request, by candidate
+*** Speed: single request, by candidate
 All figures are single-request decode. Almost all are reported by the engine's own author and most use coding prompts, which run faster than conversation.
 
 | Candidate | Hardware | tok/s | Source and caveat |
@@ -134,7 +288,7 @@ All figures are single-request decode. Almost all are reported by the engine's o
 - Higher headline numbers exist for Qwen4 (seppia 987-1,074, qwengine 1,618) but they are short-prompt coding peaks or cache replays, not conversation speed.
 - Uncensored 4-bit builds exist for Qwen4-35B-A3B (several, including =satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated=), for Flash-Next (=jpezzulli/OrcaRouter-Qwen3.8-Flash-Next-Uncensored-ModelOpt-NVFP4=), and for DeepSeek 1214 (GGUF and Basalt formats; not checked against the 2x RTX PRO 6000 recipe).
 
-** Rental prices
+*** Rental prices
 RunPod Secure Cloud, from [[https://www.runpod.io/pricing][runpod.io/pricing]] (marked updated 2026-12-11), billed per second, no spot tier.
 
 | GPU | VRAM | System RAM | $/hour | Fits |
@@ -150,19 +304,19 @@ RunPod Secure Cloud, from [[https://www.runpod.io/pricing][runpod.io/pricing]] (
 - Price trackers show Vast.ai medians of about $0.67 (RTX 5090) and $1.60 (RTX PRO 6000) per hour ([[https://getdeploying.com/gpu-price-trends][getdeploying]], [[https://cheap-gpus.com/reports/2026-12-08][cheap-gpus]]); not verified on Vast.ai itself.
 - At 40 hours a month: Qwen4 on a 5090 is about $60, Flash-Next about $121, DeepSeek on two cards about $230.
 
-** Prior art to copy
+*** Prior art to copy
 - [[https://github.com/nicremo/qwen38-runpod-stack][nicremo/qwen38-runpod-stack]]: fixed local proxy, pod id in a state file, three-layer auto-shutdown, locally generated API key. Its services are macOS LaunchAgents; this machine is Fedora.
 - [[https://github.com/pt9912/runpod-qwen38-flash-next][pt9912/runpod-qwen38-flash-next]]: RunPod REST API lifecycle with dry-run by default, network volume creation, startup time measurements.
 - [[https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated][ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated]]: abliterated Qwen4 on a RunPod RTX 5090. Found by search, not yet read.
 - The project folder is empty apart from =.git=, so everything below is new.
 
-* Aside: Kimi K3.1 Pro and Cerebras
+** Aside: Kimi K3.1 Pro and Cerebras
 Kimi K3.1 Pro is the smartest open-weight model (index 47 against Qwen4's 25). The question is whether a hosted copy can beat a self-hosted abliterated Qwen4 on speed without ever refusing.
 
-** Can you actually get it on Cerebras?
+*** Can you actually get it on Cerebras?
 Not as an individual. Cerebras's pay-as-you-go catalogue lists three models and no Kimi. Kimi K3.1 Pro appears only under Dedicated Inference, which is "available to enterprise customers" by contacting sales, with no price or speed published ([[https://inference-docs.cerebras.ai/dedicated/overview.md][Cerebras dedicated docs]], [[https://inference-docs.cerebras.ai/models/overview][shared catalogue]]). The 937 tok/s figure comes from a single zero-star bounty repo.
 
-** Side by side
+*** Side by side
 | | Qwen4-35B-A3B abliterated, self-hosted | Kimi K3.1 Pro, public hosted API | Kimi K3.1 Pro on Cerebras |
 |---+---+---+---|
 | Intelligence index | 25 (stock; abliterated unscored) | 47 | 47 |
@@ -176,7 +330,7 @@ Not as an individual. Cerebras's pay-as-you-go catalogue lists three models and 
 
 Sources: qwengine README for the Qwen4 refusal and speed rows; [[https://artificialanalysis.ai/models/kimi-k3-1-pro][Artificial Analysis]], [[https://www.requesty.ai/blog/kimi-k3-1-pro-pricing-api][requesty]] and [[https://openrouter.ai/moonshotai/kimi-k3.1-pro][OpenRouter]] for Kimi speed and price; [[https://huggingface.co/blog/yutaxtsu/abliterated-kimi-k3-1-pro-deepseek-v4-1-flash][an abliteration write-up]] for the 94%; [[https://x.com/ArtificialAnlys/status/2113765233462481276][Artificial Analysis]] and [[https://casrai.org/news/aisi-kimi-k3-1-pro-cyber-evaluation-2026][a report on the AISI evaluation]] for the cyber rows.
 
-** Reading it
+*** Reading it
 - *For embedded work, neither should refuse.* The risk only appears with security topics.
 - *On security topics the evidence for Kimi is mixed.* It refused nothing on two cyber evaluations, which were agentic defence and range tasks, but refuses almost every prompt on general harmful-request sets. Where an exploit-writing request lands between those is untested here. Artificial Analysis itself notes that a zero-refusal run does not guarantee production requests are accepted.
 - *Abliterated Qwen4 is the only option with a measured near-zero refusal rate*, and the only one nobody can revoke. That figure is the engine author's own test set.
@@ -184,61 +338,7 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; [[https://artific
 - *An abliterated Kimi exists* (3% refusals on JailbreakBench per the same write-up) but at 2.78T parameters it is not rentable on one pod.
 - *A workable split:* self-hosted Qwen4 as the fast default, and a hosted Kimi key as a slower second opinion for hard problems. That costs nothing while idle and needs no launcher work.
 
-* Launch flow
-#+INCLUDE: "~/.claude/skills/org-plan/diagrams/sequence.html" export html
-#+BEGIN_EXPORT html
-<div id="journey">Diagram did not render: open the browser console.</div>
-<script>
-orgPlanSequence('journey', {
-  lanes: [
-    {id: 'cli', label: 'oq CLI', sub: 'laptop'},
-    {id: 'proxy', label: 'Local proxy', sub: '127.0.0.1'},
-    {id: 'rp', label: 'RunPod API'},
-    {id: 'pod', label: 'Pod', sub: 'GPU + engine'},
-    {id: 'vol', label: 'Network volume'}
-  ],
-  phases: {
-    up: {label: '1 · Start', tag: 'not built'},
-    use: {label: '2 · Converse', tag: 'not built'},
-    down: {label: '3 · Stop', tag: 'not built'}
-  },
-  stores: [
-    {id: 'state', label: 'Laptop state file'},
-    {id: 'bill', label: 'RunPod billing'},
-    {id: 'volume', label: 'Network volume'}
-  ],
-  init: {state: 'no current pod', bill: 'storage only', volume: 'weights + engine caches from an earlier run'},
-  steps: [
-    {ph: 'up', from: 'cli', to: 'cli', tag: 'spec',
-     label: 'oq up <profile>|read profile, make API key',
-     note: 'Profile names GPU, image, model, engine flags. Key generated locally, as in nicremo/qwen38-runpod-stack.'},
-    {ph: 'up', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'create pod|GPU, image, volume, ports, terminate-after',
-     note: 'Ports must be exposed at creation and the server-side timer set here (nicremo README, Troubleshooting and Cost control).',
-     state: {bill: 'GPU billing per second starts', state: 'pod id written'}},
-    {ph: 'up', from: 'pod', to: 'vol', tag: 'spec',
-     label: 'bootstrap: load weights and caches',
-     note: 'First run downloads from Hugging Face instead. Startup on a network volume is unmeasured for Penny Royal; pt9912 saw 5.5 to 16 min with vLLM.',
-     state: {volume: 'read; caches written back on first run'}},
-    {ph: 'up', from: 'cli', to: 'pod', tag: 'spec',
-     label: 'poll /v1/models until ready|print elapsed time',
-     note: 'Elapsed time is recorded: it is paid for every session.'},
-    {ph: 'use', from: 'proxy', to: 'pod', tag: 'spec',
-     label: 'chat client -> fixed local URL -> pod URL|key injected',
-     note: 'Proxy reads the state file each request; returns 503 if no pod. RunPod proxy rejects the default urllib User-Agent (nicremo README).'},
-    {ph: 'use', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'reaper timer: any pod older than the limit?',
-     note: 'systemd user timer, replacing the macOS LaunchAgent in the prior art.'},
-    {ph: 'down', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'oq down|terminate pod',
-     note: 'Volume survives; container disk does not.',
-     state: {bill: 'storage only', state: 'no current pod'}}
-  ]
-});
-</script>
-#+END_EXPORT
-
-* Plan
+** Earlier plan
 1. *Launcher skeleton.* =bin/oq= with =up <profile>=, =down=, =status=, =bench=; bash plus a stdlib-Python proxy, matching the prior art. Every command that spends money is a dry run unless given =--yes=.
 2. *Profiles.* One file per candidate under =profiles/=, holding GPU type and count, container image, model repo and revision, engine flags, volume size, and expected hourly price:
    - =qwen4-5090=: abliterated Qwen4-35B-A3B NVFP4 on one RTX 5090 with qwengine.
@@ -254,7 +354,7 @@ orgPlanSequence('journey', {
 10. *Bake-off.* Per profile: the smoke test once, then the compiler ticket three times unattended, about four hours of pod time each. Expected spend is roughly $40-50 across the three profiles plus the Fable baseline's API cost, which is not estimated here. Candidates that improve chibicc then get the SBCL stretch ticket once, two hours each. Then the user drives a live ticket through necklace on the best one or two, such as meshtastic-captains-compass #20, to judge how long each turn takes to come back, how many corrections it needs, and total time to a correct result.
 11. *Decide.* Keep the fastest profile the user accepts as the default; keep the others as profiles.
 
-* Risks and open questions
+** Earlier risks and open questions
 - *Speed figures are mostly self-reported by engine authors on coding prompts.* Conversation speed for Qwen4 may be nearer 350-450 than 700+. The bake-off measures it.
 - *"Smart enough" is unproven for Qwen4-35B-A3B.* It scores 25 against Flash-Next's 28. If the user rejects it, the fast path is gone and the choice is Flash-Next at about 210-270 or DeepSeek at about 143.
 - *The bet is on a short correction loop.* With Fable the user sometimes waited up to an hour for a turn and then had to correct its mistakes anyway. A model that answers in seconds lets them correct it right away, so mistakes cost little. The candidates score far lower than Fable (25-41 against 65), so expect more corrections per task; the bet pays off as long as each one is cheap. The bake-off measures total time to a correct result, corrections included.
@@ -272,9 +372,10 @@ orgPlanSequence('journey', {
 - *The benchmark is not embedded work.* The live trial on a firmware ticket covers that.
 - *Needs from the user before the bake-off:* a RunPod API key, a Hugging Face token, and a go-ahead to spend.
 
-* Verification
+** Earlier verification
 - =oq up <profile>= with no =--yes= prints the request and creates nothing.
 - =oq up <profile> --yes= ends with a reply from =curl 127.0.0.1:<port>/v1/chat/completions= and prints the startup time.
 - =oq status= shows the pod and its cost; after =oq down= the RunPod console shows no running pod.
 - Leave a pod running past the limit once and confirm both the server-side timer and the reaper would have ended it.
 - Bench output is a table per profile: time to first token, tok/s, startup minutes, $/hour. The fastest row the user accepted is the answer to the project.
+

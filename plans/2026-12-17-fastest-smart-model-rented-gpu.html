@@ -3,10 +3,10 @@
 "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
 <head>
-<!-- 2026-12-17 Thu 12:32 -->
+<!-- 2026-12-21 Mon 13:29 -->
 <meta http-equiv="Content-Type" content="text/html;charset=utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Fastest smart-enough model on a rented GPU</title>
+<title>One-click abliterated Qwen4 on a rented GPU</title>
 <meta name="author" content="Nathan Barlow" />
 <meta name="generator" content="Org Mode" />
 <link rel="stylesheet" type="text/css" href="https://fniessen.github.io/org-html-themes/src/bigblow/css/htmlize.css"/>
@@ -25,52 +25,471 @@
 </head>
 <body>
 <div id="content" class="content">
-<h1 class="title">Fastest smart-enough model on a rented GPU</h1>
+<h1 class="title">One-click abliterated Qwen4 on a rented GPU</h1>
 <div id="table-of-contents" role="doc-toc">
 <h2>Table of Contents</h2>
 <div id="text-table-of-contents" role="doc-toc">
 <ul>
-<li><a href="#org8b8f444">Goal</a></li>
-<li><a href="#org59d4494">Findings</a>
+<li><a href="#org25750ca">Goal</a></li>
+<li><a href="#org49095a5">Prior art</a></li>
+<li><a href="#org7a421e6">Findings</a>
 <ul>
-<li><a href="#org8e50f3d">What sets single-conversation speed</a></li>
-<li><a href="#org172a3f0">The workload is necklace, not chat</a></li>
-<li><a href="#org436bb74">Choosing the test ticket</a></li>
-<li><a href="#orgc4993c1">Intelligence: no open model scores near Opus</a></li>
-<li><a href="#orgee41c65">Speed: single request, by candidate</a></li>
-<li><a href="#org5c84e56">Rental prices</a></li>
-<li><a href="#orgc57af8f">Prior art to copy</a></li>
+<li><a href="#org2724cca">How the example works</a></li>
+<li><a href="#org7ff4aa5">qwengine and the model</a></li>
+<li><a href="#orgcb0d2a7">RunPod</a></li>
+<li><a href="#org73e5c43">This machine</a></li>
 </ul>
 </li>
-<li><a href="#org53889ff">Aside: Kimi K3.1 Pro and Cerebras</a>
+<li><a href="#org784d380">Launch flow</a></li>
+<li><a href="#orgb87635c">Plan</a></li>
+<li><a href="#orgb08f6d5">Risks and open questions</a></li>
+<li><a href="#orga8e9b66">Verification</a></li>
+<li><a href="#org2fe47f0">Deferred</a>
 <ul>
-<li><a href="#org71bebdc">Can you actually get it on Cerebras?</a></li>
-<li><a href="#org88b8f9d">Side by side</a></li>
-<li><a href="#orgd059bc8">Reading it</a></li>
+<li><a href="#org63d8068">Earlier goal</a></li>
+<li><a href="#org3687a27">Earlier findings</a></li>
+<li><a href="#orgdff0be2">Aside: Kimi K3.1 Pro and Cerebras</a></li>
+<li><a href="#org7b6d48e">Earlier plan</a></li>
+<li><a href="#org75f02cd">Earlier risks and open questions</a></li>
+<li><a href="#orgc88b089">Earlier verification</a></li>
 </ul>
 </li>
-<li><a href="#org942d12d">Launch flow</a></li>
-<li><a href="#org0c4d6bf">Plan</a></li>
-<li><a href="#org73db19f">Risks and open questions</a></li>
-<li><a href="#org820d76d">Verification</a></li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org8b8f444" class="outline-2">
-<h2 id="org8b8f444">Goal</h2>
-<div class="outline-text-2" id="text-org8b8f444">
+<div id="outline-container-org25750ca" class="outline-2">
+<h2 id="org25750ca">Goal</h2>
+<div class="outline-text-2" id="text-org25750ca">
+<p>
+Build the Qwen4 version of <a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a>: one command rents a GPU, puts abliterated Qwen4-35B-A3B on it, and gives opencode a fixed local URL; one command turns it off. Nothing else is in scope. The bake-off, the other models, the benchmarks and everything else from the earlier plan are parked under <a href="#org2fe47f0">Deferred</a> at the end of this file.
+</p>
+
+<p>
+Planning only. Nothing is built until this is approved.
+</p>
+</div>
+</div>
+<div id="outline-container-org49095a5" class="outline-2">
+<h2 id="org49095a5">Prior art</h2>
+<div class="outline-text-2" id="text-org49095a5">
+<p>
+Every repo this plan draws on, and what it takes from each. Only the two marked <b>example</b> were named by the user as the project's prior art; the rest were found while researching.
+</p>
+
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Repo</th>
+<th scope="col" class="org-left">What it is</th>
+<th scope="col" class="org-left">What we take</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left"><a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a> (<b>example</b>, MIT)</td>
+<td class="org-left">one command: RunPod RTX PRO 6000, abliterated Qwen3.8-27B on SGLang, wired into a local agent</td>
+<td class="org-left">the whole shape: launcher, bootstrap script passed to a stock image through the pod's environment, fixed local proxy, three-layer cost guard, locally generated API key</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://github.com/jpezzulli/sglang-rtxpro6000">jpezzulli/sglang-rtxpro6000</a> (<b>example</b>, Apache-2.0)</td>
+<td class="org-left">"Penny Royal", a runtime for Qwen3.8 Flash-Next on one RTX PRO 6000</td>
+<td class="org-left">nothing in this phase; it is the engine for the deferred Flash-Next profile</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://github.com/satellitedown/qwengine">satellitedown/qwengine</a> (Apache-2.0, 277 stars, pushed 2026-12-20)</td>
+<td class="org-left">C++/CUDA engine for Qwen4-35B-A3B; ships the abliterated NVFP4 checkpoint</td>
+<td class="org-left">the engine and the model</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated">ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated</a> (no licence, 0 stars)</td>
+<td class="org-left">the same model, engine, GPU and cloud as this plan, driven by a <code>pod.py</code> CLI over an SSH tunnel</td>
+<td class="org-left">proof it works and its measurements; the exact <code>qwengine-serve</code> flags; no code, since it has no licence</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://github.com/pt9912/runpod-qwen38-flash-next">pt9912/runpod-qwen38-flash-next</a></td>
+<td class="org-left">RunPod lifecycle scripts for Flash-Next on vLLM</td>
+<td class="org-left">dry-run by default, network-volume handling, the warning that a crashed pod restarts in a loop and keeps billing</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://github.com/satellitedown/flash-next-abliterated-fngine">satellitedown/flash-next-abliterated-fngine</a> (Apache-2.0)</td>
+<td class="org-left">menu installer that pins one engine commit and one model revision and checksum-verifies</td>
+<td class="org-left">the pinning discipline</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://github.com/maarco/strata-runpod">maarco/strata-runpod</a>, <a href="https://github.com/prilojject/runpod-qwen4-webui-template">prilojject/runpod-qwen4-webui-template</a>, <a href="https://github.com/cjemorton/qwen4-vllm-serverless">cjemorton/qwen4-vllm-serverless</a>, <a href="https://github.com/donvito/runpod-b300-qwen4-35b-a3b">donvito/runpod-b300-qwen4-35b-a3b</a></td>
+<td class="org-left">other Qwen-on-RunPod repos found by search</td>
+<td class="org-left">nothing; listed for completeness, not read</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div id="outline-container-org7a421e6" class="outline-2">
+<h2 id="org7a421e6">Findings</h2>
+<div class="outline-text-2" id="text-org7a421e6">
+</div>
+<div id="outline-container-org2724cca" class="outline-3">
+<h3 id="org2724cca">How the example works</h3>
+<div class="outline-text-3" id="text-org2724cca">
+<p>
+Read from the repo's scripts, not just its README.
+</p>
+<ul class="org-ul">
+<li><b>Launch.</b> <code>create-templates.sh</code> makes a RunPod template from a stock image; the bootstrap script travels base64-encoded in an environment variable and is decoded and run as the container's start command. No custom image is published.</li>
+<li><b>Bootstrap.</b> <code>scripts/bootstrap-sglang-openwebui.sh</code> runs in the pod: downloads the weights to <code>/workspace</code>, writes a start script, launches the server with an API key.</li>
+<li><b>Fixed URL.</b> <code>bin/qwen38-proxy</code> listens on <code>127.0.0.1:8388</code>, reads the pod id from <code>~/.runpod/current-pod</code> and the key from <code>~/.runpod/qwen38.key</code>, and forwards to <code>https://&lt;pod&gt;-8000.proxy.runpod.net</code>. It sends a browser User-Agent because RunPod's edge returns 403 to Python's default, and answers 503 when no pod is running.</li>
+<li><b>Cost guard.</b> <code>bin/rp</code> adds <code>--terminate-after</code> to every <code>runpodctl pod create</code>. <code>bin/runpod-reaper</code> runs every 10 minutes and kills pods older than an hour unless named <code>keep-*</code>. Its docs note that RunPod never reports the timer back, so the reaper is kept as a second line.</li>
+<li><b>What does not carry over.</b> It targets a different model and engine, its services are macOS LaunchAgents, and it hardcodes <code>/opt/homebrew/bin/runpodctl</code> and BSD <code>date</code> flags. This machine is Fedora.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org7ff4aa5" class="outline-3">
+<h3 id="org7ff4aa5">qwengine and the model</h3>
+<div class="outline-text-3" id="text-org7ff4aa5">
+<ul class="org-ul">
+<li><b>Model.</b> <code>satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated</code> v3. The engine author reports 0.9% refusals (3 of 340) against 83.8% for the stock model, by editing 7 matrices and leaving the rest byte-identical. About 47 GB to download with its draft model, per the ls-ads README.</li>
+<li><b>Server.</b> <code>qwengine-serve</code> takes <code>--model-dir</code>, <code>--dflash-dir</code>, <code>--host</code>, <code>--port</code>, <code>--api-key</code>, <code>--ctx</code>, <code>--kv</code>, <code>--dense</code>, <code>--prefill-chunk</code> and <code>--spec</code> (seen in ls-ads's <code>deploy/start.sh</code>). It serves OpenAI and Anthropic APIs on one port, default 8004.</li>
+<li><b>Build.</b> CMake with the <code>install</code> preset and CUDA architecture <code>120a</code>; a bootstrap script fetches a private CUDA toolkit, so no system CUDA install is needed (seen in ls-ads's <code>Dockerfile</code>).</li>
+<li><b>Needs.</b> At least 24 GB VRAM, NVIDIA driver 580 or newer, at least 32 GB RAM with 64 GB recommended on 24-32 GB cards.</li>
+<li><b>Speed on an RTX 5090, author's figures.</b> 405 tok/s with no speculation; 820-912 tok/s on sampled coding turns with the DFlash2 drafter; model load about 2 seconds.</li>
+<li><b>One real deployment.</b> ls-ads reports first readiness about 4 minutes after allocation on a Secure Cloud RTX 5090, first download included, using a prebuilt image and a 75 GB volume. They tested at a 32,768-token context only.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-orgcb0d2a7" class="outline-3">
+<h3 id="orgcb0d2a7">RunPod</h3>
+<div class="outline-text-3" id="text-orgcb0d2a7">
+<ul class="org-ul">
+<li>RTX 5090 on Secure Cloud: 32 GB VRAM, 35 GB RAM, 9 vCPUs, $1.39/hour, billed per second (<a href="https://www.runpod.io/pricing">pricing page</a>, marked updated 2026-12-11).</li>
+<li>Network volume: $0.09/GB/month, so 75 GB is $6.75/month. It lives in one datacenter and the pod must be created there.</li>
+<li>ls-ads hit HTTP 400 on create when stock ran out, and succeeded on retry.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org73e5c43" class="outline-3">
+<h3 id="org73e5c43">This machine</h3>
+<div class="outline-text-3" id="text-org73e5c43">
+<ul class="org-ul">
+<li>Present: <code>ssh</code>, <code>podman</code>, <code>jq</code>, <code>python3</code>, <code>systemctl</code>, an ed25519 SSH key.</li>
+<li>Missing: <code>runpodctl</code>, <code>opencode</code>, <code>bd</code>.</li>
+<li>The project repo holds only <code>LICENSE</code> and <code>plans/</code>.</li>
+</ul>
+</div>
+</div>
+</div>
+<div id="outline-container-org784d380" class="outline-2">
+<h2 id="org784d380">Launch flow</h2>
+<div class="outline-text-2" id="text-org784d380">
+<style>
+.opseq{font:13px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#1b1f23;margin:1em 0}
+.opseq .bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #ddd;padding:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.opseq button{font:inherit;padding:4px 10px;border:1px solid #999;border-radius:4px;background:#f6f6f6;cursor:pointer;color:inherit}
+.opseq button:hover{background:#e9e9e9}
+.opseq .where{font-weight:600;margin-left:6px}
+.opseq .legend{margin-left:auto;display:flex;gap:10px}
+.opseq .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.opseq .svgwrap{overflow:auto;max-height:70vh;border:1px solid #ddd;background:#fff}
+.opseq svg{display:block}
+.opseq .lane rect{fill:#f3f4f6;stroke:#9aa0a6}
+.opseq .lane text{font-weight:600;font-size:13px;fill:#1b1f23}
+.opseq .lane .sub{font-weight:400;font-size:11px;fill:#555}
+.opseq .lifeline{stroke:#c4c8cc;stroke-dasharray:4 4}
+.opseq .phase rect{fill:#fafbfc}
+.opseq .phase text{font-size:12px;font-weight:700;fill:#333}
+.opseq .phase .ptag{font-weight:400;fill:#666}
+.opseq .step{cursor:pointer}
+.opseq .step .line{fill:none;stroke-width:1.6}
+.opseq .step text{font-size:11.5px;fill:#222}
+.opseq .step .num{font-weight:700;fill:#fff;font-size:10px}
+.opseq .step.future{opacity:.28}
+.opseq .step.past{opacity:.75}
+.opseq .halo{fill:none}
+.opseq .step.active .halo{fill:#fff3b0;opacity:.9}
+.opseq .note{margin-top:10px;padding:8px 10px;border-left:3px solid #999;background:#f7f7f9}
+.opseq .note b{margin-right:6px}
+.opseq .note span{color:#444}
+.opseq .state{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:12px}
+.opseq .card{border:1px solid #ddd;border-radius:6px;padding:8px 10px;background:#fcfcfd;min-height:96px}
+.opseq .card h5{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#555}
+.opseq .card.changed{border-color:#d98a00;background:#fff8e6}
+.opseq .card pre{margin:0;white-space:pre-wrap;font:12px/1.4 Menlo,Consolas,monospace;background:none;border:0;padding:0;box-shadow:none}
+</style>
+<script>
+window.orgPlanSequence = function (rootId, spec) {
+  var TAGS = Object.assign({built: '#2e8b57', spec: '#d98a00', browser: '#777', external: '#635bff', async: '#1f78b4'}, spec.tags || {});
+  var lanes = spec.lanes, steps = spec.steps, phases = spec.phases || {}, stores = spec.stores || [], init = spec.init || {};
+  var L = spec.laneWidth || 190, X0 = 110, TOP = 70, ROW = 46, PH = 34, NS = 'http://www.w3.org/2000/svg';
+  var W = X0 + (lanes.length - 1) * L + 120, xs = {};
+  lanes.forEach(function (l, i) { xs[l.id] = X0 + i * L; });
+
+  var root = document.getElementById(rootId);
+  root.className += ' opseq';
+  root.innerHTML = '<div class="bar"><button data-go="first">|&lt;</button><button data-go="prev">&larr; Prev</button>'
+    + '<button data-go="next">Next &rarr;</button><button data-go="last">&gt;|</button><button data-go="play">Play</button>'
+    + '<span class="where"></span><span class="legend"></span></div>'
+    + '<div class="svgwrap"><svg xmlns="' + NS + '"></svg></div><div class="note"></div><div class="state"></div>';
+  var svg = root.querySelector('svg');
+  function el(n, a, p) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); (p || svg).appendChild(e); return e; }
+  function txt(x, y, s, a, p) { var t = el('text', Object.assign({x: x, y: y}, a || {}), p); t.textContent = s; return t; }
+  function color(tag) { return TAGS[tag] || '#555'; }
+
+  var y = TOP + 30, lastPh = null, bands = [];
+  steps.forEach(function (s) {
+    if (s.ph !== lastPh) { bands.push({phase: s.ph, y: y}); y += PH + 10; lastPh = s.ph; }
+    var lines = s.label.split('|'); s.y = y; s.h = ROW + (lines.length - 1) * 13; y += s.h;
+  });
+  var H = y + 20;
+  svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+  bands.forEach(function (b) {
+    var p = phases[b.phase] || {label: b.phase}, g = el('g', {class: 'phase'});
+    el('rect', {x: 0, y: b.y, width: W, height: PH - 4}, g);
+    txt(16, b.y + 15, p.label, {}, g);
+    if (p.tag) txt(16, b.y + 27, p.tag, {class: 'ptag'}, g);
+  });
+  lanes.forEach(function (l) {
+    var x = xs[l.id], g = el('g', {class: 'lane'});
+    el('line', {x1: x, y1: TOP, x2: x, y2: H, class: 'lifeline'});
+    var bw = Math.min(160, L - 16);
+    el('rect', {x: x - bw / 2, y: 16, width: bw, height: TOP - 24, rx: 5}, g);
+    txt(x, l.sub ? 38 : 46, l.label, {'text-anchor': 'middle'}, g);
+    if (l.sub) txt(x, 54, l.sub, {'text-anchor': 'middle', class: 'sub'}, g);
+  });
+
+  var gs = steps.map(function (s, i) {
+    var c = color(s.tag), g = el('g', {class: 'step'}), x1 = xs[s.from], x2 = xs[s.to], yy = s.y + 18, lines = s.label.split('|');
+    el('rect', {x: 0, y: s.y + 2, width: W, height: s.h - 4, class: 'halo'}, g);
+    if (s.from === s.to) {
+      el('path', {d: 'M' + x1 + ' ' + yy + ' h40 v16 h-34', class: 'line', stroke: c}, g);
+      el('path', {d: 'M' + (x1 + 6) + ' ' + (yy + 16) + ' l8 -5 v10 z', fill: c}, g);
+      lines.forEach(function (t, k) { txt(x1 + 48, yy + 4 + k * 13, t, {}, g); });
+    } else {
+      var d = x2 > x1 ? 1 : -1;
+      el('line', {x1: x1, y1: yy, x2: x2 - d * 6, y2: yy, class: 'line', stroke: c}, g);
+      el('path', {d: 'M' + x2 + ' ' + yy + ' l' + (-d * 9) + ' -5 v10 z', fill: c}, g);
+      var est = Math.max.apply(null, lines.map(function (t) { return t.length; })) * 6.2;
+      var cx = Math.min(Math.max((x1 + x2) / 2, 46 + est / 2), W - 10 - est / 2);
+      lines.forEach(function (t, k) { txt(cx, yy - 6 - (lines.length - 1 - k) * 13, t, {'text-anchor': 'middle'}, g); });
+    }
+    el('circle', {cx: 28, cy: yy, r: 9, fill: c}, g);
+    txt(28, yy + 3.5, String(i + 1), {'text-anchor': 'middle', class: 'num'}, g);
+    g.addEventListener('click', function () { go(i); });
+    return g;
+  });
+
+  var legend = root.querySelector('.legend');
+  Object.keys(TAGS).filter(function (t) { return steps.some(function (s) { return s.tag === t; }); })
+    .forEach(function (t) { var s = document.createElement('span'); s.innerHTML = '<i style="background:' + TAGS[t] + '"></i>' + t; legend.appendChild(s); });
+  var state = root.querySelector('.state');
+  stores.forEach(function (st) {
+    var c = document.createElement('div'); c.className = 'card'; c.dataset.store = st.id;
+    c.innerHTML = '<h5></h5><pre></pre>'; c.querySelector('h5').textContent = st.label; state.appendChild(c);
+  });
+
+  var cur = -1, timer = null, playBtn = root.querySelector('[data-go=play]');
+  function stateAt(i) {
+    var st = Object.assign({}, init), ch = {};
+    for (var k = 0; k <= i; k++) { var s = steps[k].state; if (s) for (var key in s) { st[key] = s[key]; ch[key] = (k === i); } }
+    return {st: st, ch: ch};
+  }
+  function go(i) {
+    cur = Math.max(-1, Math.min(steps.length - 1, i));
+    gs.forEach(function (g, k) { g.setAttribute('class', 'step ' + (k < cur ? 'past' : k === cur ? 'active' : 'future')); });
+    var r = stateAt(cur);
+    stores.forEach(function (st) {
+      var c = state.querySelector('[data-store="' + st.id + '"]');
+      c.querySelector('pre').textContent = r.st[st.id] || ''; c.className = 'card' + (r.ch[st.id] ? ' changed' : '');
+    });
+    var where = root.querySelector('.where'), note = root.querySelector('.note');
+    if (cur < 0) { where.textContent = spec.startLabel || 'Start'; note.innerHTML = '<b>Start.</b> Next, the right arrow key, or click a message.'; return; }
+    var s = steps[cur], p = phases[s.ph] || {label: s.ph};
+    where.textContent = 'Step ' + (cur + 1) + ' of ' + steps.length + ' · ' + p.label;
+    note.innerHTML = '<b>' + (cur + 1) + '.</b> ' + s.label.split('|').join(' ') + (s.note ? '<br><span>' + s.note + '</span>' : '');
+    note.style.borderLeftColor = color(s.tag);
+    var wrap = svg.parentNode, top = s.y - wrap.clientHeight / 2;
+    if (Math.abs(wrap.scrollTop - top) > wrap.clientHeight / 3) wrap.scrollTo({top: Math.max(0, top), behavior: 'smooth'});
+  }
+  function play() {
+    if (timer) { clearInterval(timer); timer = null; playBtn.textContent = 'Play'; return; }
+    playBtn.textContent = 'Pause';
+    timer = setInterval(function () { if (cur >= steps.length - 1) play(); else go(cur + 1); }, spec.playMs || 1400);
+  }
+  root.querySelector('.bar').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    ({first: function () { go(-1); }, prev: function () { go(cur - 1); }, next: function () { go(cur + 1); },
+      last: function () { go(steps.length - 1); }, play: play})[b.dataset.go]();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (root.offsetParent === null || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+    if (e.key === 'ArrowRight') { go(cur + 1); e.preventDefault(); }
+    else if (e.key === 'ArrowLeft') { go(cur - 1); e.preventDefault(); }
+  });
+  go(spec.start == null ? -1 : spec.start);
+};
+</script>
+<div id="journey">Diagram did not render: open the browser console.</div>
+<script>
+orgPlanSequence('journey', {
+  lanes: [
+    {id: 'cli', label: 'oq CLI', sub: 'laptop'},
+    {id: 'proxy', label: 'Local proxy', sub: '127.0.0.1'},
+    {id: 'rp', label: 'RunPod API'},
+    {id: 'pod', label: 'Pod', sub: 'RTX 5090'},
+    {id: 'vol', label: 'Network volume'}
+  ],
+  phases: {
+    up: {label: '1 · Start', tag: 'not built'},
+    use: {label: '2 · Use', tag: 'not built'},
+    down: {label: '3 · Stop', tag: 'not built'}
+  },
+  stores: [
+    {id: 'state', label: 'Laptop state'},
+    {id: 'bill', label: 'RunPod billing'},
+    {id: 'volume', label: 'Network volume'}
+  ],
+  init: {state: 'no current pod, no key', bill: 'volume only', volume: 'engine build + model from an earlier run, or empty'},
+  steps: [
+    {ph: 'up', from: 'cli', to: 'cli', tag: 'spec',
+     label: 'oq up|read config, generate API key',
+     note: 'Key is made locally and never committed, as in the example (README, Security).',
+     state: {state: 'key file written'}},
+    {ph: 'up', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'create pod: RTX 5090, stock image, volume,|port 8004, bootstrap in env, terminate-after',
+     note: 'Same mechanism as create-templates.sh in the example. Ports and timer must be set at creation.',
+     state: {bill: 'GPU billing per second starts', state: 'pod id written'}},
+    {ph: 'up', from: 'pod', to: 'vol', tag: 'spec',
+     label: 'bootstrap: reuse or build qwengine,|reuse or download model',
+     note: 'First run builds the engine and downloads about 47 GB. Build time on a pod is unmeasured.',
+     state: {volume: 'engine build + model cached'}},
+    {ph: 'up', from: 'pod', to: 'pod', tag: 'spec',
+     label: 'qwengine-serve --api-key ... --port 8004',
+     note: 'Flags as used in ls-ads deploy/start.sh.'},
+    {ph: 'up', from: 'cli', to: 'pod', tag: 'spec',
+     label: 'poll /health until ready|print elapsed time',
+     note: 'Startup is paid for every session, so it is always reported.'},
+    {ph: 'use', from: 'proxy', to: 'pod', tag: 'spec',
+     label: 'opencode -> fixed local URL -> pod URL|key injected',
+     note: 'Port of bin/qwen38-proxy from the example: reads the state file per request, 503 if no pod, browser User-Agent.'},
+    {ph: 'use', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'reaper timer: any pod past its window?',
+     note: 'systemd user timer in place of the example LaunchAgent.'},
+    {ph: 'down', from: 'cli', to: 'rp', tag: 'spec',
+     label: 'oq down|terminate pod',
+     note: 'Volume survives; container disk does not.',
+     state: {bill: 'volume only', state: 'no current pod, key removed'}}
+  ]
+});
+</script>
+</div>
+</div>
+<div id="outline-container-orgb87635c" class="outline-2">
+<h2 id="orgb87635c">Plan</h2>
+<div class="outline-text-2" id="text-orgb87635c">
+<p>
+All new files; the repo is empty. Bash for the launcher and bootstrap, stdlib Python for the proxy and reaper, as in the example.
+</p>
+
+<ol class="org-ol">
+<li><b>Config.</b> <code>oq.env.example</code> with every knob in one place: datacenter, volume id, GPU type, default window, the pinned qwengine commit, the pinned model revision, context size, local port. The real <code>oq.env</code> is gitignored.</li>
+<li><b>Pod bootstrap.</b> <code>pod/bootstrap.sh</code>, run inside a stock Ubuntu image. It refuses to start without the volume mounted. It builds qwengine at the pinned commit into the volume, or reuses the build if one for that commit is already there. It downloads the model to the volume, or reuses it. Then it starts <code>qwengine-serve</code> with the API key, the DFlash2 drafter and <code>--ctx auto</code>. On a failed start it exits instead of looping.</li>
+<li><b>Launcher.</b> <code>bin/oq</code> with these commands. Anything that spends money prints what it would do and stops unless given <code>--yes</code>.
+<ul class="org-ul">
+<li><code>oq doctor</code>: checks <code>runpodctl</code> is installed and logged in, the config is filled in, the volume exists.</li>
+<li><code>oq volume-create</code>: one-time 75 GB volume in the chosen datacenter.</li>
+<li><code>oq up [hours]</code>: generates the key, creates the pod with the bootstrap in its environment and a server-side terminate-after (default 2 hours), records the pod id, waits for <code>/health</code>, prints how long startup took.</li>
+<li><code>oq status</code>: running pods, age, cost so far.</li>
+<li><code>oq logs</code>: the bootstrap and server log.</li>
+<li><code>oq down</code>: terminates the pod and clears local state.</li>
+<li><code>oq smoke</code>: lists models, streams a completion, makes one tool call, prints tok/s.</li>
+</ul></li>
+<li><b>Local proxy.</b> <code>bin/oq-proxy</code>, a port of the example's proxy, on a fixed localhost port. <code>systemd/oq-proxy.service</code> as a user unit.</li>
+<li><b>Reaper.</b> <code>bin/oq-reaper</code> with <code>systemd/oq-reaper.service</code> and <code>.timer</code>, every 10 minutes, same <code>keep-</code> rule as the example.</li>
+<li><b>opencode wiring.</b> <code>oq opencode</code> adds one provider entry pointing at the local proxy. It merges into the existing config and changes nothing else.</li>
+<li><b>README.</b> Prerequisites (<code>runpodctl</code>, a RunPod API key, opencode), the one-time setup, daily use, costs, and the prior-art table above.</li>
+</ol>
+</div>
+</div>
+<div id="outline-container-orgb08f6d5" class="outline-2">
+<h2 id="orgb08f6d5">Risks and open questions</h2>
+<div class="outline-text-2" id="text-orgb08f6d5">
+<ul class="org-ul">
+<li><b>Building qwengine on the pod is untested.</b> The example and ls-ads both avoid it: one uses a stock engine image, the other a prebuilt one. If the on-pod build is slow or fragile, the fallback is building an image with <code>podman</code> and publishing it, which means a public container image under the user's account.</li>
+<li><b>35 GB of system RAM is under qwengine's 64 GB recommendation.</b> ls-ads ran on this pod type, but only at a 32K context. If a large context fails, the fallback is an RTX PRO 6000 at $2.69/hour.</li>
+<li><b>Context size is unproven.</b> qwengine claims a full 256K fits on a 32 GB card; the one real deployment used 32K. opencode with necklace will want far more than 32K.</li>
+<li><b>RunPod's HTTP proxy with long streamed replies is unverified.</b> The example relies on it. If it cuts streams, the fallback is the SSH tunnel ls-ads uses.</li>
+<li><b>The server-side timer cannot be read back</b>, per the example's own docs. The reaper covers it only while the laptop is awake.</li>
+<li><b>qwengine moves fast</b> (pushed yesterday). The commit and model revision are pinned; updating is a deliberate edit.</li>
+<li><b>RTX 5090 stock varies by datacenter</b>, and the volume locks the choice in.</li>
+<li><b>The abliterated checkpoint's quality figures are the author's own.</b></li>
+<li><b>opencode's provider config format</b> is from memory and will be checked against its docs when step 6 is built.</li>
+<li><b>Needs from the user before the first real run:</b> install <code>runpodctl</code> and log in, pick a datacenter with RTX 5090 stock, and a go-ahead to spend. A Hugging Face token is optional; the model is public.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-orga8e9b66" class="outline-2">
+<h2 id="orga8e9b66">Verification</h2>
+<div class="outline-text-2" id="text-orga8e9b66">
+<ul class="org-ul">
+<li><code>oq up</code> with no <code>--yes</code> prints the pod request and creates nothing.</li>
+<li><code>oq up --yes</code> ends with the startup time, and <code>oq smoke</code> passes all three checks through the local proxy.</li>
+<li>A second <code>oq up --yes</code> after <code>oq down</code> reuses the cached build and model; compare the two startup times.</li>
+<li><code>oq status</code> shows the pod and its cost; after <code>oq down</code> the RunPod console shows no pod.</li>
+<li><code>OQ_REAPER_DRY_RUN=1 oq-reaper</code> logs what it would kill.</li>
+<li>With no pod running, a request to the local proxy returns 503 with a readable message.</li>
+<li>opencode lists the model and completes one edit in a scratch repo.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org2fe47f0" class="outline-2">
+<h2 id="org2fe47f0">Deferred</h2>
+<div class="outline-text-2" id="text-org2fe47f0">
+<p>
+Parked on 2026-12-21 at the user's direction. None of this is being built now; it is kept so the reasoning is not lost.
+</p>
+
+<ul class="org-ul">
+<li>The bake-off of several models, and the Flash-Next and DeepSeek profiles.</li>
+<li>Turning the launcher into a multi-profile tool.</li>
+<li>All benchmarks: the chibicc and SBCL tickets, the web-backend idea, the <code>sonic</code> option, the Fable baseline, and running necklace end to end.</li>
+<li>OpenClaw wiring.</li>
+<li>Hosted Kimi K3.1 Pro as a second opinion.</li>
+<li>Other rental providers.</li>
+</ul>
+
+<p>
+The sections below are the earlier plan, unchanged apart from being moved here.
+</p>
+</div>
+<div id="outline-container-org63d8068" class="outline-3">
+<h3 id="org63d8068">Earlier goal</h3>
+<div class="outline-text-3" id="text-org63d8068">
 <p>
 Get one interactive conversation answering as fast as possible from an uncensored open model that is smart enough for planning technology projects, on a GPU rented only while in use, and know what that costs per hour. The earlier answer assumed Qwen3.8 Flash-Next on one RTX PRO 6000. Research for this plan shows the <b>model</b> choice moves speed by 3-4x and the GPU choice barely moves it, so the plan is a model-agnostic launcher plus a short paid bake-off of three candidates, with the user judging which is smart enough.
 </p>
 </div>
 </div>
-<div id="outline-container-org59d4494" class="outline-2">
-<h2 id="org59d4494">Findings</h2>
-<div class="outline-text-2" id="text-org59d4494">
+<div id="outline-container-org3687a27" class="outline-3">
+<h3 id="org3687a27">Earlier findings</h3>
+<div class="outline-text-3" id="text-org3687a27">
 </div>
-<div id="outline-container-org8e50f3d" class="outline-3">
-<h3 id="org8e50f3d">What sets single-conversation speed</h3>
-<div class="outline-text-3" id="text-org8e50f3d">
+<div id="outline-container-org79fef54" class="outline-4">
+<h4 id="org79fef54">What sets single-conversation speed</h4>
+<div class="outline-text-4" id="text-org79fef54">
 <p>
 tok/s = decode steps per second x tokens accepted per step.
 </p>
@@ -87,9 +506,9 @@ Consequence: pick the smallest Blackwell card that holds the whole model, then s
 </p>
 </div>
 </div>
-<div id="outline-container-org172a3f0" class="outline-3">
-<h3 id="org172a3f0">The workload is necklace, not chat</h3>
-<div class="outline-text-3" id="text-org172a3f0">
+<div id="outline-container-org6d276b4" class="outline-4">
+<h4 id="org6d276b4">The workload is necklace, not chat</h4>
+<div class="outline-text-4" id="text-org6d276b4">
 <p>
 The user's <a href="https://github.com/soniccyclone/necklace">necklace</a> skills make the model check itself against running code instead of reasoning from source. That changes what "fast" has to mean.
 </p>
@@ -105,9 +524,9 @@ The user's <a href="https://github.com/soniccyclone/necklace">necklace</a> skill
 </ul>
 </div>
 </div>
-<div id="outline-container-org436bb74" class="outline-3">
-<h3 id="org436bb74">Choosing the test ticket</h3>
-<div class="outline-text-3" id="text-org436bb74">
+<div id="outline-container-org19d4807" class="outline-4">
+<h4 id="org19d4807">Choosing the test ticket</h4>
+<div class="outline-text-4" id="text-org19d4807">
 <p>
 The earlier draft used the fixture in the necklace repo. It is not good enough to decide the project on.
 </p>
@@ -292,9 +711,9 @@ Run only for candidates that score on chibicc, with a two-hour budget.
 </ul>
 </div>
 </div>
-<div id="outline-container-orgc4993c1" class="outline-3">
-<h3 id="orgc4993c1">Intelligence: no open model scores near Opus</h3>
-<div class="outline-text-3" id="text-orgc4993c1">
+<div id="outline-container-orga8da306" class="outline-4">
+<h4 id="orga8da306">Intelligence: no open model scores near Opus</h4>
+<div class="outline-text-4" id="text-orga8da306">
 <p>
 Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch agent on 2026-12-17. Abliterated variants are not scored anywhere.
 </p>
@@ -406,9 +825,9 @@ Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch 
 </ul>
 </div>
 </div>
-<div id="outline-container-orgee41c65" class="outline-3">
-<h3 id="orgee41c65">Speed: single request, by candidate</h3>
-<div class="outline-text-3" id="text-orgee41c65">
+<div id="outline-container-org45be536" class="outline-4">
+<h4 id="org45be536">Speed: single request, by candidate</h4>
+<div class="outline-text-4" id="text-org45be536">
 <p>
 All figures are single-request decode. Almost all are reported by the engine's own author and most use coding prompts, which run faster than conversation.
 </p>
@@ -505,9 +924,9 @@ All figures are single-request decode. Almost all are reported by the engine's o
 </ul>
 </div>
 </div>
-<div id="outline-container-org5c84e56" class="outline-3">
-<h3 id="org5c84e56">Rental prices</h3>
-<div class="outline-text-3" id="text-org5c84e56">
+<div id="outline-container-org9109272" class="outline-4">
+<h4 id="org9109272">Rental prices</h4>
+<div class="outline-text-4" id="text-org9109272">
 <p>
 RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pricing</a> (marked updated 2026-12-11), billed per second, no spot tier.
 </p>
@@ -593,9 +1012,9 @@ RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pric
 </ul>
 </div>
 </div>
-<div id="outline-container-orgc57af8f" class="outline-3">
-<h3 id="orgc57af8f">Prior art to copy</h3>
-<div class="outline-text-3" id="text-orgc57af8f">
+<div id="outline-container-orgad6db90" class="outline-4">
+<h4 id="orgad6db90">Prior art to copy</h4>
+<div class="outline-text-4" id="text-orgad6db90">
 <ul class="org-ul">
 <li><a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a>: fixed local proxy, pod id in a state file, three-layer auto-shutdown, locally generated API key. Its services are macOS LaunchAgents; this machine is Fedora.</li>
 <li><a href="https://github.com/pt9912/runpod-qwen38-flash-next">pt9912/runpod-qwen38-flash-next</a>: RunPod REST API lifecycle with dry-run by default, network volume creation, startup time measurements.</li>
@@ -605,24 +1024,24 @@ RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pric
 </div>
 </div>
 </div>
-<div id="outline-container-org53889ff" class="outline-2">
-<h2 id="org53889ff">Aside: Kimi K3.1 Pro and Cerebras</h2>
-<div class="outline-text-2" id="text-org53889ff">
+<div id="outline-container-orgdff0be2" class="outline-3">
+<h3 id="orgdff0be2">Aside: Kimi K3.1 Pro and Cerebras</h3>
+<div class="outline-text-3" id="text-orgdff0be2">
 <p>
 Kimi K3.1 Pro is the smartest open-weight model (index 47 against Qwen4's 25). The question is whether a hosted copy can beat a self-hosted abliterated Qwen4 on speed without ever refusing.
 </p>
 </div>
-<div id="outline-container-org71bebdc" class="outline-3">
-<h3 id="org71bebdc">Can you actually get it on Cerebras?</h3>
-<div class="outline-text-3" id="text-org71bebdc">
+<div id="outline-container-orgae6d5d6" class="outline-4">
+<h4 id="orgae6d5d6">Can you actually get it on Cerebras?</h4>
+<div class="outline-text-4" id="text-orgae6d5d6">
 <p>
 Not as an individual. Cerebras's pay-as-you-go catalogue lists three models and no Kimi. Kimi K3.1 Pro appears only under Dedicated Inference, which is "available to enterprise customers" by contacting sales, with no price or speed published (<a href="https://inference-docs.cerebras.ai/dedicated/overview.md">Cerebras dedicated docs</a>, <a href="https://inference-docs.cerebras.ai/models/overview">shared catalogue</a>). The 937 tok/s figure comes from a single zero-star bounty repo.
 </p>
 </div>
 </div>
-<div id="outline-container-org88b8f9d" class="outline-3">
-<h3 id="org88b8f9d">Side by side</h3>
-<div class="outline-text-3" id="text-org88b8f9d">
+<div id="outline-container-org2dc1f5b" class="outline-4">
+<h4 id="org2dc1f5b">Side by side</h4>
+<div class="outline-text-4" id="text-org2dc1f5b">
 <table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
 
 
@@ -707,9 +1126,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </p>
 </div>
 </div>
-<div id="outline-container-orgd059bc8" class="outline-3">
-<h3 id="orgd059bc8">Reading it</h3>
-<div class="outline-text-3" id="text-orgd059bc8">
+<div id="outline-container-orgff7e2c8" class="outline-4">
+<h4 id="orgff7e2c8">Reading it</h4>
+<div class="outline-text-4" id="text-orgff7e2c8">
 <ul class="org-ul">
 <li><b>For embedded work, neither should refuse.</b> The risk only appears with security topics.</li>
 <li><b>On security topics the evidence for Kimi is mixed.</b> It refused nothing on two cyber evaluations, which were agentic defence and range tasks, but refuses almost every prompt on general harmful-request sets. Where an exploit-writing request lands between those is untested here. Artificial Analysis itself notes that a zero-refusal run does not guarantee production requests are accepted.</li>
@@ -721,210 +1140,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </div>
 </div>
 </div>
-<div id="outline-container-org942d12d" class="outline-2">
-<h2 id="org942d12d">Launch flow</h2>
-<div class="outline-text-2" id="text-org942d12d">
-<style>
-.opseq{font:13px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#1b1f23;margin:1em 0}
-.opseq .bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #ddd;padding:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.opseq button{font:inherit;padding:4px 10px;border:1px solid #999;border-radius:4px;background:#f6f6f6;cursor:pointer;color:inherit}
-.opseq button:hover{background:#e9e9e9}
-.opseq .where{font-weight:600;margin-left:6px}
-.opseq .legend{margin-left:auto;display:flex;gap:10px}
-.opseq .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
-.opseq .svgwrap{overflow:auto;max-height:70vh;border:1px solid #ddd;background:#fff}
-.opseq svg{display:block}
-.opseq .lane rect{fill:#f3f4f6;stroke:#9aa0a6}
-.opseq .lane text{font-weight:600;font-size:13px;fill:#1b1f23}
-.opseq .lane .sub{font-weight:400;font-size:11px;fill:#555}
-.opseq .lifeline{stroke:#c4c8cc;stroke-dasharray:4 4}
-.opseq .phase rect{fill:#fafbfc}
-.opseq .phase text{font-size:12px;font-weight:700;fill:#333}
-.opseq .phase .ptag{font-weight:400;fill:#666}
-.opseq .step{cursor:pointer}
-.opseq .step .line{fill:none;stroke-width:1.6}
-.opseq .step text{font-size:11.5px;fill:#222}
-.opseq .step .num{font-weight:700;fill:#fff;font-size:10px}
-.opseq .step.future{opacity:.28}
-.opseq .step.past{opacity:.75}
-.opseq .halo{fill:none}
-.opseq .step.active .halo{fill:#fff3b0;opacity:.9}
-.opseq .note{margin-top:10px;padding:8px 10px;border-left:3px solid #999;background:#f7f7f9}
-.opseq .note b{margin-right:6px}
-.opseq .note span{color:#444}
-.opseq .state{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:12px}
-.opseq .card{border:1px solid #ddd;border-radius:6px;padding:8px 10px;background:#fcfcfd;min-height:96px}
-.opseq .card h5{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#555}
-.opseq .card.changed{border-color:#d98a00;background:#fff8e6}
-.opseq .card pre{margin:0;white-space:pre-wrap;font:12px/1.4 Menlo,Consolas,monospace;background:none;border:0;padding:0;box-shadow:none}
-</style>
-<script>
-window.orgPlanSequence = function (rootId, spec) {
-  var TAGS = Object.assign({built: '#2e8b57', spec: '#d98a00', browser: '#777', external: '#635bff', async: '#1f78b4'}, spec.tags || {});
-  var lanes = spec.lanes, steps = spec.steps, phases = spec.phases || {}, stores = spec.stores || [], init = spec.init || {};
-  var L = spec.laneWidth || 190, X0 = 110, TOP = 70, ROW = 46, PH = 34, NS = 'http://www.w3.org/2000/svg';
-  var W = X0 + (lanes.length - 1) * L + 120, xs = {};
-  lanes.forEach(function (l, i) { xs[l.id] = X0 + i * L; });
-
-  var root = document.getElementById(rootId);
-  root.className += ' opseq';
-  root.innerHTML = '<div class="bar"><button data-go="first">|&lt;</button><button data-go="prev">&larr; Prev</button>'
-    + '<button data-go="next">Next &rarr;</button><button data-go="last">&gt;|</button><button data-go="play">Play</button>'
-    + '<span class="where"></span><span class="legend"></span></div>'
-    + '<div class="svgwrap"><svg xmlns="' + NS + '"></svg></div><div class="note"></div><div class="state"></div>';
-  var svg = root.querySelector('svg');
-  function el(n, a, p) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); (p || svg).appendChild(e); return e; }
-  function txt(x, y, s, a, p) { var t = el('text', Object.assign({x: x, y: y}, a || {}), p); t.textContent = s; return t; }
-  function color(tag) { return TAGS[tag] || '#555'; }
-
-  var y = TOP + 30, lastPh = null, bands = [];
-  steps.forEach(function (s) {
-    if (s.ph !== lastPh) { bands.push({phase: s.ph, y: y}); y += PH + 10; lastPh = s.ph; }
-    var lines = s.label.split('|'); s.y = y; s.h = ROW + (lines.length - 1) * 13; y += s.h;
-  });
-  var H = y + 20;
-  svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-
-  bands.forEach(function (b) {
-    var p = phases[b.phase] || {label: b.phase}, g = el('g', {class: 'phase'});
-    el('rect', {x: 0, y: b.y, width: W, height: PH - 4}, g);
-    txt(16, b.y + 15, p.label, {}, g);
-    if (p.tag) txt(16, b.y + 27, p.tag, {class: 'ptag'}, g);
-  });
-  lanes.forEach(function (l) {
-    var x = xs[l.id], g = el('g', {class: 'lane'});
-    el('line', {x1: x, y1: TOP, x2: x, y2: H, class: 'lifeline'});
-    var bw = Math.min(160, L - 16);
-    el('rect', {x: x - bw / 2, y: 16, width: bw, height: TOP - 24, rx: 5}, g);
-    txt(x, l.sub ? 38 : 46, l.label, {'text-anchor': 'middle'}, g);
-    if (l.sub) txt(x, 54, l.sub, {'text-anchor': 'middle', class: 'sub'}, g);
-  });
-
-  var gs = steps.map(function (s, i) {
-    var c = color(s.tag), g = el('g', {class: 'step'}), x1 = xs[s.from], x2 = xs[s.to], yy = s.y + 18, lines = s.label.split('|');
-    el('rect', {x: 0, y: s.y + 2, width: W, height: s.h - 4, class: 'halo'}, g);
-    if (s.from === s.to) {
-      el('path', {d: 'M' + x1 + ' ' + yy + ' h40 v16 h-34', class: 'line', stroke: c}, g);
-      el('path', {d: 'M' + (x1 + 6) + ' ' + (yy + 16) + ' l8 -5 v10 z', fill: c}, g);
-      lines.forEach(function (t, k) { txt(x1 + 48, yy + 4 + k * 13, t, {}, g); });
-    } else {
-      var d = x2 > x1 ? 1 : -1;
-      el('line', {x1: x1, y1: yy, x2: x2 - d * 6, y2: yy, class: 'line', stroke: c}, g);
-      el('path', {d: 'M' + x2 + ' ' + yy + ' l' + (-d * 9) + ' -5 v10 z', fill: c}, g);
-      var est = Math.max.apply(null, lines.map(function (t) { return t.length; })) * 6.2;
-      var cx = Math.min(Math.max((x1 + x2) / 2, 46 + est / 2), W - 10 - est / 2);
-      lines.forEach(function (t, k) { txt(cx, yy - 6 - (lines.length - 1 - k) * 13, t, {'text-anchor': 'middle'}, g); });
-    }
-    el('circle', {cx: 28, cy: yy, r: 9, fill: c}, g);
-    txt(28, yy + 3.5, String(i + 1), {'text-anchor': 'middle', class: 'num'}, g);
-    g.addEventListener('click', function () { go(i); });
-    return g;
-  });
-
-  var legend = root.querySelector('.legend');
-  Object.keys(TAGS).filter(function (t) { return steps.some(function (s) { return s.tag === t; }); })
-    .forEach(function (t) { var s = document.createElement('span'); s.innerHTML = '<i style="background:' + TAGS[t] + '"></i>' + t; legend.appendChild(s); });
-  var state = root.querySelector('.state');
-  stores.forEach(function (st) {
-    var c = document.createElement('div'); c.className = 'card'; c.dataset.store = st.id;
-    c.innerHTML = '<h5></h5><pre></pre>'; c.querySelector('h5').textContent = st.label; state.appendChild(c);
-  });
-
-  var cur = -1, timer = null, playBtn = root.querySelector('[data-go=play]');
-  function stateAt(i) {
-    var st = Object.assign({}, init), ch = {};
-    for (var k = 0; k <= i; k++) { var s = steps[k].state; if (s) for (var key in s) { st[key] = s[key]; ch[key] = (k === i); } }
-    return {st: st, ch: ch};
-  }
-  function go(i) {
-    cur = Math.max(-1, Math.min(steps.length - 1, i));
-    gs.forEach(function (g, k) { g.setAttribute('class', 'step ' + (k < cur ? 'past' : k === cur ? 'active' : 'future')); });
-    var r = stateAt(cur);
-    stores.forEach(function (st) {
-      var c = state.querySelector('[data-store="' + st.id + '"]');
-      c.querySelector('pre').textContent = r.st[st.id] || ''; c.className = 'card' + (r.ch[st.id] ? ' changed' : '');
-    });
-    var where = root.querySelector('.where'), note = root.querySelector('.note');
-    if (cur < 0) { where.textContent = spec.startLabel || 'Start'; note.innerHTML = '<b>Start.</b> Next, the right arrow key, or click a message.'; return; }
-    var s = steps[cur], p = phases[s.ph] || {label: s.ph};
-    where.textContent = 'Step ' + (cur + 1) + ' of ' + steps.length + ' · ' + p.label;
-    note.innerHTML = '<b>' + (cur + 1) + '.</b> ' + s.label.split('|').join(' ') + (s.note ? '<br><span>' + s.note + '</span>' : '');
-    note.style.borderLeftColor = color(s.tag);
-    var wrap = svg.parentNode, top = s.y - wrap.clientHeight / 2;
-    if (Math.abs(wrap.scrollTop - top) > wrap.clientHeight / 3) wrap.scrollTo({top: Math.max(0, top), behavior: 'smooth'});
-  }
-  function play() {
-    if (timer) { clearInterval(timer); timer = null; playBtn.textContent = 'Play'; return; }
-    playBtn.textContent = 'Pause';
-    timer = setInterval(function () { if (cur >= steps.length - 1) play(); else go(cur + 1); }, spec.playMs || 1400);
-  }
-  root.querySelector('.bar').addEventListener('click', function (e) {
-    var b = e.target.closest('button'); if (!b) return;
-    ({first: function () { go(-1); }, prev: function () { go(cur - 1); }, next: function () { go(cur + 1); },
-      last: function () { go(steps.length - 1); }, play: play})[b.dataset.go]();
-  });
-  document.addEventListener('keydown', function (e) {
-    if (root.offsetParent === null || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
-    if (e.key === 'ArrowRight') { go(cur + 1); e.preventDefault(); }
-    else if (e.key === 'ArrowLeft') { go(cur - 1); e.preventDefault(); }
-  });
-  go(spec.start == null ? -1 : spec.start);
-};
-</script>
-<div id="journey">Diagram did not render: open the browser console.</div>
-<script>
-orgPlanSequence('journey', {
-  lanes: [
-    {id: 'cli', label: 'oq CLI', sub: 'laptop'},
-    {id: 'proxy', label: 'Local proxy', sub: '127.0.0.1'},
-    {id: 'rp', label: 'RunPod API'},
-    {id: 'pod', label: 'Pod', sub: 'GPU + engine'},
-    {id: 'vol', label: 'Network volume'}
-  ],
-  phases: {
-    up: {label: '1 · Start', tag: 'not built'},
-    use: {label: '2 · Converse', tag: 'not built'},
-    down: {label: '3 · Stop', tag: 'not built'}
-  },
-  stores: [
-    {id: 'state', label: 'Laptop state file'},
-    {id: 'bill', label: 'RunPod billing'},
-    {id: 'volume', label: 'Network volume'}
-  ],
-  init: {state: 'no current pod', bill: 'storage only', volume: 'weights + engine caches from an earlier run'},
-  steps: [
-    {ph: 'up', from: 'cli', to: 'cli', tag: 'spec',
-     label: 'oq up <profile>|read profile, make API key',
-     note: 'Profile names GPU, image, model, engine flags. Key generated locally, as in nicremo/qwen38-runpod-stack.'},
-    {ph: 'up', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'create pod|GPU, image, volume, ports, terminate-after',
-     note: 'Ports must be exposed at creation and the server-side timer set here (nicremo README, Troubleshooting and Cost control).',
-     state: {bill: 'GPU billing per second starts', state: 'pod id written'}},
-    {ph: 'up', from: 'pod', to: 'vol', tag: 'spec',
-     label: 'bootstrap: load weights and caches',
-     note: 'First run downloads from Hugging Face instead. Startup on a network volume is unmeasured for Penny Royal; pt9912 saw 5.5 to 16 min with vLLM.',
-     state: {volume: 'read; caches written back on first run'}},
-    {ph: 'up', from: 'cli', to: 'pod', tag: 'spec',
-     label: 'poll /v1/models until ready|print elapsed time',
-     note: 'Elapsed time is recorded: it is paid for every session.'},
-    {ph: 'use', from: 'proxy', to: 'pod', tag: 'spec',
-     label: 'chat client -> fixed local URL -> pod URL|key injected',
-     note: 'Proxy reads the state file each request; returns 503 if no pod. RunPod proxy rejects the default urllib User-Agent (nicremo README).'},
-    {ph: 'use', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'reaper timer: any pod older than the limit?',
-     note: 'systemd user timer, replacing the macOS LaunchAgent in the prior art.'},
-    {ph: 'down', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'oq down|terminate pod',
-     note: 'Volume survives; container disk does not.',
-     state: {bill: 'storage only', state: 'no current pod'}}
-  ]
-});
-</script>
-</div>
-</div>
-<div id="outline-container-org0c4d6bf" class="outline-2">
-<h2 id="org0c4d6bf">Plan</h2>
-<div class="outline-text-2" id="text-org0c4d6bf">
+<div id="outline-container-org7b6d48e" class="outline-3">
+<h3 id="org7b6d48e">Earlier plan</h3>
+<div class="outline-text-3" id="text-org7b6d48e">
 <ol class="org-ol">
 <li><b>Launcher skeleton.</b> <code>bin/oq</code> with <code>up &lt;profile&gt;</code>, <code>down</code>, <code>status</code>, <code>bench</code>; bash plus a stdlib-Python proxy, matching the prior art. Every command that spends money is a dry run unless given <code>--yes</code>.</li>
 <li><b>Profiles.</b> One file per candidate under <code>profiles/</code>, holding GPU type and count, container image, model repo and revision, engine flags, volume size, and expected hourly price:
@@ -945,9 +1163,9 @@ orgPlanSequence('journey', {
 </ol>
 </div>
 </div>
-<div id="outline-container-org73db19f" class="outline-2">
-<h2 id="org73db19f">Risks and open questions</h2>
-<div class="outline-text-2" id="text-org73db19f">
+<div id="outline-container-org75f02cd" class="outline-3">
+<h3 id="org75f02cd">Earlier risks and open questions</h3>
+<div class="outline-text-3" id="text-org75f02cd">
 <ul class="org-ul">
 <li><b>Speed figures are mostly self-reported by engine authors on coding prompts.</b> Conversation speed for Qwen4 may be nearer 350-450 than 700+. The bake-off measures it.</li>
 <li><b>"Smart enough" is unproven for Qwen4-35B-A3B.</b> It scores 25 against Flash-Next's 28. If the user rejects it, the fast path is gone and the choice is Flash-Next at about 210-270 or DeepSeek at about 143.</li>
@@ -968,9 +1186,9 @@ orgPlanSequence('journey', {
 </ul>
 </div>
 </div>
-<div id="outline-container-org820d76d" class="outline-2">
-<h2 id="org820d76d">Verification</h2>
-<div class="outline-text-2" id="text-org820d76d">
+<div id="outline-container-orgc88b089" class="outline-3">
+<h3 id="orgc88b089">Earlier verification</h3>
+<div class="outline-text-3" id="text-orgc88b089">
 <ul class="org-ul">
 <li><code>oq up &lt;profile&gt;</code> with no <code>--yes</code> prints the request and creates nothing.</li>
 <li><code>oq up &lt;profile&gt; --yes</code> ends with a reply from <code>curl 127.0.0.1:&lt;port&gt;/v1/chat/completions</code> and prints the startup time.</li>
@@ -981,10 +1199,11 @@ orgPlanSequence('journey', {
 </div>
 </div>
 </div>
+</div>
 <div id="postamble" class="status">
-<p class="date">Date: 2026-12-17</p>
+<p class="date">Date: 2026-12-21</p>
 <p class="author">Author: Nathan Barlow</p>
-<p class="date">Created: 2026-12-17 Thu 12:32</p>
+<p class="date">Created: 2026-12-21 Mon 13:29</p>
 <p class="validation"><a href="https://validator.w3.org/check?uri=referer">Validate</a></p>
 </div>
 </body>
