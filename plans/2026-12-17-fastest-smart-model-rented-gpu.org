@@ -197,6 +197,7 @@ Two deliberate departures from the example, both forced by RunPod's current docs
 4. *Pod bootstrap.* =pod/bootstrap.sh=, the RunPod-only wrapper, run inside the image the chosen profile names. It refuses to start without the volume at =/workspace=, starts =sshd= for the registered key allowing only a forward to the API port, then calls that profile's =install.sh= and =serve.sh=. Each engine keeps its files in its own directory on the volume. If the server fails it exits, and the no-restart policy keeps the pod from looping.
 5. *Launcher.* =bin/oq=. Anything that spends money prints the request and stops unless given =--yes=.
    - =oq doctor=: walks the Prerequisites section and reports the first thing missing.
+   - =oq setup=: links =oq= into =~/.local/bin= and installs the systemd user units.
    - =oq volume-create=: one-time 100 GB volume.
    - =oq up [qwengine|strata] [hours]=: the engine defaults to the one set in =oq.env=. Checks stock, generates the key, creates the pod with the bootstrap in its environment, =stopAt= set to the window (default 2 hours) and restarts off; records the pod id; opens the tunnel; waits for =/health=; prints how long startup took.
    - =oq switch <engine>=: =oq down= then =oq up= with the other engine. A new pod, because the two use different images; the cached models make it quick.
@@ -208,7 +209,189 @@ Two deliberate departures from the example, both forced by RunPod's current docs
 6. *Tunnel.* =systemd/oq-tunnel.service=, a user unit running =ssh -N -L= to the current pod, restarted if it drops.
 7. *Reaper.* =bin/oq-reaper= with =systemd/oq-reaper.service= and =.timer=, every 10 minutes: terminates any pod that is past its window or sitting stopped, unless named =keep-*=.
 8. *opencode wiring.* =oq opencode= adds one provider entry pointing at the local port with two models, one per engine, declaring context windows of 262,144 and 1,048,576 so opencode manages its history against the real limit. The user picks the model that matches the running engine; =oq up= prints which. It merges into the existing config and changes nothing else.
-9. *README.* The Prerequisites section, one-time setup, daily use, costs, and the prior-art table.
+9. *README.* As drafted under Draft README, with the measured results filled in.
+
+* Draft README
+This is the README the finished repo will ship, written first so the design can be reviewed as a user would meet it. It will be =README.md= at the repo root. Every command in it is something the plan has to build; nothing here exists yet. Where it says "measured", the number is filled in from =oq ctxtest= and =oq smoke= on a real pod; until then the README carries the published figures, labelled as such.
+
+#+begin_quote
+*one-click-qwen*
+
+One command rents an RTX 5090, puts an abliterated Qwen4-35B-A3B on it, and gives [[https://opencode.ai][opencode]] a fixed local URL. Another command gives the GPU back. It is for one person having one fast conversation with a coding agent, and paying only while they are at the keyboard.
+
+#+begin_src sh
+oq up --yes        # about $1.39 an hour starts now
+opencode           # talk to it
+oq down            # billing stops
+#+end_src
+
+*What you get*
+
+- Abliterated Qwen4-35B-A3B on a rented RTX 5090 (32 GB VRAM) with 64 GB of system RAM.
+- A choice of two engines, switchable at any time:
+
+| | =qwengine= | =strata= |
+|---+---+---|
+| Context window | 262,144 tokens (256K) | 1,048,576 tokens (1M) |
+| Speed, one conversation, short turns | 405 tok/s plain, 820-912 on coding turns | about 430 tok/s |
+| Speed deep into the window | not published | 198 tok/s at 635K, 153 at 1M |
+| Model file | =satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated= | =SC117/Qwen4-35B-A3B-abliterated-UD-GGUF= |
+| Use it when | you want the fastest turns | the job needs more than 256K of context |
+
+These are the engine authors' and one user's published figures on their own 5090s, not ours. =oq ctxtest= measures them on your pod; see Measured results.
+
+- An OpenAI-compatible API on =http://127.0.0.1:8004/v1=, the same address whichever engine is running.
+- A pod that cannot outlive its session: it has a stop time from the moment it is created, and a local timer terminates leftovers.
+
+*What it is not*
+
+- Not a shared service. One request at a time, one user.
+- Not always on. Nothing runs, and nothing but the storage volume bills, until you run =oq up=.
+- Not for other GPUs. It targets the RTX 5090 so the same setup can move to a 5090 you own.
+
+*What it costs*
+
+| Item | Cost | When |
+|---+---+---|
+| RTX 5090 pod | $1.39/hour is RunPod's listed price for the standard pod; the 64 GB RAM hosts may differ, and =oq find= shows the real price | only between =oq up= and =oq down=, billed per second |
+| 100 GB network volume | about $7-9/month | always, until you delete it |
+| RunPod minimum deposit | $10 | once |
+
+RunPod credit is not refundable. A two-hour session is about $2.80 at the listed price.
+
+*Before you start*
+
+1. A RunPod account with credit on it.
+2. A RunPod API key allowed to read the catalog and manage pods and volumes, saved outside this repo:
+   #+begin_src sh
+   mkdir -p ~/.config/oq
+   install -m 600 /dev/stdin ~/.config/oq/runpod.key   # paste the key, then Ctrl-D
+   #+end_src
+3. Your SSH public key (=~/.ssh/id_ed25519.pub=) added under Settings, SSH Public Keys in the RunPod console.
+4. On this machine: =bash=, =curl=, =jq=, =ssh=, =systemd= (user session), and opencode.
+
+=oq doctor= checks all of this and tells you the first thing that is missing.
+
+*One-time setup*
+
+#+begin_src sh
+git clone https://github.com/soniccyclone/one-click-qwen && cd one-click-qwen
+cp oq.env.example oq.env
+./bin/oq setup           # links oq into ~/.local/bin, installs the tunnel and reaper units
+oq doctor
+#+end_src
+
+Pick a datacenter. The storage volume lives in one datacenter and pods can only start there, so look before you commit:
+
+#+begin_src sh
+oq find                  # RTX 5090 hosts with 64 GB RAM, per datacenter
+oq find --log            # same, appended to a log; run it at the hours you work, for a few days
+#+end_src
+
+Choose one that shows HIGH or MEDIUM at those hours and is near you, set =OQ_DATACENTER= in =oq.env=, then:
+
+#+begin_src sh
+oq volume-create --yes   # 100 GB; billing for it starts now
+oq opencode              # adds the provider and both models to your opencode config
+#+end_src
+
+*Daily use*
+
+#+begin_src sh
+oq up                    # prints what it would create and what it costs; creates nothing
+oq up --yes              # default engine, 2-hour window
+oq up strata 4 --yes     # the 1M-context engine, 4-hour window
+oq status                # which engine, how long it has run, cost so far
+oq down                  # terminate the pod and stop billing
+#+end_src
+
+The first =oq up= for each engine downloads its model (about 47 GB for qwengine, about 32 GB for strata) and, for qwengine, builds the engine. Later starts reuse what is on the volume. =oq up= prints how long startup took every time.
+
+In opencode, pick the model that matches the running engine: =oq/qwen4-qwengine-256k= or =oq/qwen4-strata-1m=. =oq up= prints which.
+
+Switching engines:
+
+#+begin_src sh
+oq switch strata --yes   # down, then up with the other engine; both models stay on the volume
+#+end_src
+
+It is a new pod each time, because the two engines run in different container images.
+
+*All commands*
+
+| Command | What it does | Spends money |
+|---+---+---|
+| =oq doctor= | checks every prerequisite | no |
+| =oq setup= | links the command and installs the systemd user units | no |
+| =oq find [--log]= | shows where a 5090 with 64 GB RAM can be rented now | no |
+| =oq volume-create= | creates the storage volume | yes, monthly |
+| =oq opencode= | adds the provider entry to opencode's config, leaving the rest alone | no |
+| =oq up [engine] [hours]= | rents the pod, starts the engine, opens the tunnel | yes, hourly |
+| =oq switch <engine>= | swaps to the other engine | yes, hourly |
+| =oq status= | pods, engine, age, cost so far | no |
+| =oq logs= | startup and server logs from the pod | no |
+| =oq smoke= | lists models, streams a reply, makes a tool call, prints tok/s | no |
+| =oq ctxtest= | fills the context window and checks recall and speed | no, but takes minutes |
+| =oq down= | terminates the pod, closes the tunnel | no; it stops the spend |
+
+Every command that spends money prints the request and exits unless you add =--yes=.
+
+*How it works*
+
+1. =oq up= asks RunPod's REST API for one RTX 5090 with 64 GB of RAM in your datacenter, with your volume attached, a stop time, and restarts turned off.
+2. The pod runs a bootstrap script that travels in its environment. It starts =sshd=, then installs (first time) and starts the chosen engine, listening only on the pod's own localhost.
+3. A systemd user unit holds an SSH tunnel from =127.0.0.1:8004= on your machine to the engine. opencode talks to that address.
+4. =oq down= terminates the pod. The volume, with both models on it, stays.
+
+The engine's API is never exposed to the internet. It is reachable only through the SSH tunnel, with your registered key, and it also requires an API key that =oq= generates on first use and keeps in =~/.config/oq/api.key=.
+
+RunPod's own HTTPS proxy is not used: it cuts any connection after 100 seconds, which would break long replies.
+
+*Safety nets against a forgotten pod*
+
+- Every pod is created with a stop time (2 hours unless you say otherwise).
+- A timer on your machine runs every 10 minutes and terminates any pod past its window or sitting stopped. Name a pod =keep-...= to exempt it.
+- The timer only runs while your machine is awake. If you close the lid, the pod still stops at its stop time, but a stopped pod is not a terminated one. Run =oq status= when you come back.
+- Restarts are off, so a crashed engine does not loop and bill.
+
+*When there is no 5090*
+
+=oq up= says so plainly, shows current stock, and creates nothing. It never substitutes another GPU or datacenter. Your choices are to wait, or to set up a second datacenter with its own volume.
+
+*Running it on your own 5090*
+
+The engine profiles under =engines/= do not mention RunPod. On a machine with an RTX 5090, NVIDIA driver 580 or newer and 64 GB of RAM, run a profile's =install.sh= and =serve.sh= directly and point opencode at the same address. Not tested yet.
+
+*Measured results*
+
+Filled in from =oq ctxtest= on a rented pod: for each engine and prompt size, whether marked facts at the start, middle and end came back, seconds to read the cold prompt, tok/s while that deep, seconds for a follow-up turn, and peak VRAM and RAM. Until that table is here, treat every speed in this README as someone else's claim.
+
+*Layout*
+
+#+begin_src text
+bin/oq                  the command
+bin/oq-reaper           terminates leftover pods
+engines/qwengine/       profile.env, install.sh, serve.sh
+engines/strata/         profile.env, install.sh, serve.sh
+pod/bootstrap.sh        the only RunPod-specific script that runs on the pod
+systemd/                tunnel and reaper user units
+oq.env.example          every setting, with comments
+plans/                  the design history
+#+end_src
+
+*Credits*
+
+The design follows [[https://github.com/nicremo/qwen38-runpod-stack][nicremo/qwen38-runpod-stack]]. The engines are [[https://github.com/satellitedown/qwengine][qwengine]] and [[https://github.com/Niko1221/Strata][Strata]]; the 1M-context settings start from [[https://github.com/Yushell/Qwen4-35B-A3B-SC117-Abliterated-UD-IQ4_XS-Strata-Olares-One][Yushell's recipe]]. The models are abliterated builds of Qwen4-35B-A3B by satellitedown and SC117.
+
+*Licence*
+
+Apache-2.0.
+#+end_quote
+
+Things this draft commits the plan to that were not in it before:
+- =oq setup=, to link the command and install the systemd units.
+- One long-lived engine API key in =~/.config/oq/api.key=, so the opencode config does not change every session. opencode reading a key from a file is from memory and gets checked.
+- Model names =qwen4-qwengine-256k= and =qwen4-strata-1m=.
 
 * Risks and open questions
 - *A 5090 may not be there when wanted.* The volume pins one datacenter, and stock there can be zero at the hour the user sits down. The prerequisite survey reduces this; it cannot remove it. A volume type that is not tied to a datacenter exists in beta, and two sources disagree on whether the REST API can attach one; worth testing once the basics work.
