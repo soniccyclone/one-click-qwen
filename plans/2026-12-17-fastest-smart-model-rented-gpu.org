@@ -6,9 +6,10 @@
 * Goal
 Build the Qwen4 version of [[https://github.com/nicremo/qwen38-runpod-stack][nicremo/qwen38-runpod-stack]]: one command rents a GPU, puts abliterated Qwen4-35B-A3B on it, and gives opencode a fixed local URL; one command turns it off. Finding a rentable card and the other prerequisites are part of the plan. Nothing else is in scope. The bake-off, the other models, the benchmarks and everything else from the earlier plan are parked under [[*Deferred][Deferred]] at the end of this file.
 
-Two hard requirements from the user:
+Hard requirements from the user:
 - *RTX 5090 only.* If this proves itself, it should move unchanged to a 5090 the user owns, or to whatever consumer card follows it. No design choice may depend on a bigger card.
-- *The largest normal context, 200K at the very least.* The model's native window is 1,048,576 tokens, so that is the target. Below 200K opencode is not usable for real work.
+- *RTX 5090 as normally rented: 32 GB of VRAM on RunPod's standard 5090 pod.* No special high-memory hosts.
+- *Context of 262,144 tokens (256K),* the largest qwengine documents for this card. 200K is the floor below which opencode is not usable for real work. The model's full 1M window needs a different engine and more host memory; that is under Deferred.
 
 Planning only. Nothing is built until this is approved.
 
@@ -19,11 +20,7 @@ Every repo this plan draws on, and what it takes from each. Only the two marked 
 |---+---+---|
 | [[https://github.com/nicremo/qwen38-runpod-stack][nicremo/qwen38-runpod-stack]] (*example*, MIT) | one command: RunPod RTX PRO 6000, abliterated Qwen3.8-27B on SGLang, wired into a local agent | the whole shape: launcher, bootstrap script passed to a stock image through the pod's environment, one fixed local URL, layered cost guard, locally generated API key |
 | [[https://github.com/jpezzulli/sglang-rtxpro6000][jpezzulli/sglang-rtxpro6000]] (*example*, Apache-2.0) | "Penny Royal", a runtime for Qwen3.8 Flash-Next on one RTX PRO 6000 | nothing in this phase; it is the engine for the deferred Flash-Next profile |
-| [[https://github.com/Niko1221/Strata][Niko1221/Strata]] (MIT, 65k stars) | inference engine with a prebuilt container image and an API key option | the engine: the only one with a measured, abliterated, 1M-context run on a 5090-class card |
-| [[https://github.com/Yushell/Qwen4-35B-A3B-SC117-Abliterated-UD-IQ4_XS-Strata-Olares-One][Yushell/...Strata-Olares-One]] (3 stars) | a measured recipe: SC117's abliterated Qwen4 on Strata at 1,048,576 context on a 24 GB laptop RTX 5090 | the proof and numbers for 1M; its settings as the starting point (licence to check before copying files) |
-| [[https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF][SC117/Qwen4-35B-A3B-abliterated-UD-GGUF]] | the abliterated checkpoint that recipe uses | the model |
-| [[https://github.com/satellitedown/qwengine][satellitedown/qwengine]] (Apache-2.0, 277 stars, pushed 2026-12-20) | C++/CUDA engine for Qwen4-35B-A3B with its own abliterated NVFP4 checkpoint | the faster alternative engine, capped at 256K |
-| [[https://discuss.vllm.ai/t/qwen4-35b-nvfp4-rtx5090-3000tk-seg-1m-context/3281][vLLM forum post]] | one user's 1M-token request on a desktop RTX 5090 with vLLM | a second data point that 1M fits a 32 GB card |
+| [[https://github.com/satellitedown/qwengine][satellitedown/qwengine]] (Apache-2.0, 277 stars, pushed 2026-12-20) | C++/CUDA engine for Qwen4-35B-A3B; ships the abliterated NVFP4 checkpoint | the engine and the model |
 | [[https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated][ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated]] (no licence, 0 stars) | the same model, engine, GPU and cloud as this plan, driven by a =pod.py= CLI over an SSH tunnel | proof it works and its measurements; the exact =qwengine-serve= flags; the SSH-tunnel approach; no code, since it has no licence |
 | [[https://github.com/pt9912/runpod-qwen38-flash-next][pt9912/runpod-qwen38-flash-next]] | RunPod lifecycle scripts for Flash-Next on vLLM | dry-run by default, a stock check per datacenter before creating, network-volume handling, the warning that a crashed pod restarts in a loop and keeps billing |
 | [[https://github.com/satellitedown/flash-next-abliterated-fngine][satellitedown/flash-next-abliterated-fngine]] (Apache-2.0) | menu installer that pins one engine commit and one model revision and checksum-verifies | the pinning discipline |
@@ -38,36 +35,20 @@ Read from the repo's scripts, not just its README.
 - *Cost guard.* =bin/rp= adds =--terminate-after= to every =runpodctl pod create=. =bin/runpod-reaper= runs every 10 minutes and kills pods older than an hour unless named =keep-*=. Its docs note that RunPod never reports the timer back, so the reaper is kept as a second line.
 - *What does not carry over.* It targets a different model and engine, its services are macOS LaunchAgents, and it hardcodes =/opt/homebrew/bin/runpodctl= and BSD =date= flags. This machine is Fedora.
 
-** The model's window
-- *1,048,576 tokens, natively.* The official model card says "Context Length: 1,048,576 natively" and the published config has =max_position_embeddings= at that value. It is not a stretched 256K window.
-- *Official long-range quality figures stop at 128K.* Unsloth's retrieval tests score 1.000 at 32K, 64K and 128K. Nothing official covers 256K to 1M.
+** qwengine and the model
+- *Model.* =satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated= v3. The engine author reports 0.9% refusals (3 of 340) against 83.8% for the stock model, by editing 7 matrices and leaving the rest byte-identical. About 47 GB to download with its draft model, per the ls-ads README.
+- *Server.* =qwengine-serve= takes =--model-dir=, =--dflash-dir=, =--host=, =--port=, =--api-key=, =--ctx=, =--kv=, =--dense=, =--prefill-chunk= and =--spec= (seen in ls-ads's =deploy/start.sh=). It serves OpenAI and Anthropic APIs on one port, default 8004.
+- *Build.* CMake with the =install= preset and CUDA architecture =120a=; a bootstrap script fetches a private CUDA toolkit, so no system CUDA install is needed (seen in ls-ads's =Dockerfile=).
+- *Needs.* At least 24 GB VRAM, NVIDIA driver 580 or newer, at least 32 GB RAM with 64 GB recommended on 24-32 GB cards.
+- *Speed on an RTX 5090, author's figures.* 405 tok/s with no speculation; 820-912 tok/s on sampled coding turns with the DFlash2 drafter; model load about 2 seconds.
+- *One real deployment.* ls-ads reports first readiness about 4 minutes after allocation on a Secure Cloud RTX 5090, first download included, using a prebuilt image and a 75 GB volume. They tested at a 32,768-token context only.
 
-** Which engine gives 1M on a 5090
-| Engine | Largest context shown on a 5090-class card | Speed, one request | Abliterated build | Notes |
-|---+---+---+---+---|
-| Strata (recommended) | 1,048,576, measured, with a marked fact recalled from 1,012,493 tokens deep | 426-430 tok/s on an essay; 198 at 635K deep; 153 at 1.01M deep | yes, measured with it | 24 GB laptop card, 91 GB RAM; MIT; prebuilt image |
-| vLLM | 1,019,392-token request completed | 185.7 tok/s at 1M deep; 43 s to first token | not confirmed for vLLM's format | desktop 5090, 64 GB RAM; recall at 1M "remains untested" |
-| qwengine | 256K, documented, not measured on a rented card | 405 plain; 820-912 sampled coding | yes, ships one | fastest on short turns, but a quarter of the window |
-| seppia | 512K at 2-bit key/value storage; 1M claimed | 470 tok/s at 224K deep (on a 4090) | not confirmed | fastest at depth; BUSL licence, free for personal use |
-| Basalt | a 1M-token request passed | 114 tok/s at 1M | several exist | from a benchmark roundup, not read directly |
-
-All figures are from each engine's author or one user. The Strata row is from [[https://github.com/Yushell/Qwen4-35B-A3B-SC117-Abliterated-UD-IQ4_XS-Strata-Olares-One][Yushell's recipe]]; the vLLM row from the forum post.
-
-- *Why Strata.* It is the only row where the abliterated model, the full window and a recall test were all measured together.
-- *What it costs in speed.* Roughly half of qwengine's claimed coding speed on short turns. Speed also falls as the window fills.
-- *Reading is the slow part.* Strata reads 6,807 tok/s at 32K and 3,107 at 1M in that recipe. A cold 200K prompt is about half a minute; a cold 1M prompt is over five minutes. Cached conversation prefixes avoid re-reading, which is what makes a long session bearable.
-- *It needs more host RAM than the standard pod has.* The recipe measured 43.7 GiB of process memory at the 1M window, 10.31 GiB of it conversation state held in host RAM. The standard RunPod 5090 pod has 35 GB.
-
-** Strata
-- *Prebuilt image.* =ghcr.io/niko1221/strata:<version>-cuda13= for RTX 20 to 50 series, needing NVIDIA driver 580 or newer. It downloads and prepares a model on first start and keeps it on a data volume (~docs/DOCKER.md~). So nothing has to be compiled on the pod.
-- *API key and coding-app setup* are documented in the same file; I read its contents list and image section, not those parts.
-- *Releases are frequent.* v0.2.37 came out today, so the image tag is pinned.
-- *The measured recipe* used Strata 0.1.77 with 8-bit conversation state streamed to host RAM, the DFlash2 drafter, one request at a time, and SC117's abliterated UD-IQ4_XS files: 20.52 GB plus an 11.52 GB table.
-
-** qwengine, the faster alternative
-- Its own abliterated NVFP4 checkpoint; the author reports 0.9% refusals (3 of 340) against 83.8% stock.
-- 405 tok/s plain and 820-912 on sampled coding turns on an RTX 5090, author's figures.
-- Documented at 256K context on a 5090. Has to be compiled; [[https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated][ls-ads]] ran it on a RunPod 5090 at 32K and was ready in about 4 minutes.
+** Context: 200K and up on a 32 GB card
+- *qwengine documents it.* Its supported-GPU table gives the RTX 5090 a default of 256K context with 8-bit key/value storage (=k8v8=) and 4096-token prefill chunks. It says the context memory is paged in on demand and that a full 256K fits on 24-32 GB cards; on a 24 GB card it quotes 22.45 GiB for 256K with the drafter loaded.
+- *Nobody has published it measured on a rented 5090.* The README's 5090 speed figures are short coding turns. Its only long-context claim is that one drafter mode is 8-13% faster at 256K. The one real RunPod deployment ran 32K.
+- *What is unknown.* Decode speed with 200K already in the window, how long a cold 200K prompt takes to read (the README's 32K tok/s prefill would make it about 6 seconds), and whether the 35 GB of host RAM is enough at that size.
+- *256K is the ceiling here,* so the margin above the 200K floor is small. The model itself is advertised with a 1M window.
+- *Other 5090 engines claim more,* if qwengine falls short: [[https://github.com/sfumato-ai/seppia][seppia]] advertises 1M context on a 24 GB card (BUSL licence, free for personal use), and Basalt is reported passing a 1M-token request on a 24 GB laptop 5090 at 114 tok/s ([[https://github.com/lifeidle/qwen4-35b-a3b-benchmarks][lifeidle benchmarks]]). Neither has an abliterated build confirmed for it in what I read.
 
 ** RunPod
 From RunPod's own docs, fetched 2026-12-21 by a fetch agent, unless marked.
@@ -105,12 +86,11 @@ Everything that has to be true before =oq up= can work. Steps 1-3 are the user's
 ** 4. A rentable RTX 5090
 This decides the datacenter, and the datacenter is then fixed by the volume, so it is worth doing properly.
 
-- *Look.* =oq find= queries the catalog for =NVIDIA GeForce RTX 5090= on Secure Cloud and prints one row per datacenter: region, availability, and whether hosts with 64 GB of RAM exist there (it repeats the query with =minRamPerGpu= at 64).
+- *Look.* =oq find= queries the catalog for =NVIDIA GeForce RTX 5090= on Secure Cloud and prints one row per datacenter: region, and availability, for the standard pod (32 GB VRAM, 35 GB RAM).
 - *Choose by these, in order.*
   1. Availability HIGH or MEDIUM. LOW is likely to fail at create time.
-  2. Hosts with 64 GB RAM or more. This is a requirement, not a preference: the 1M window measured 43.7 GiB of host memory and the standard 5090 pod has 35 GB.
-  3. Nearest region, for latency on every keystroke of a conversation.
-  4. Network volumes offered there. The docs do not list which datacenters have them; creating the volume is the test.
+  2. Nearest region, for latency on every keystroke of a conversation.
+  3. Network volumes offered there. The docs do not list which datacenters have them; creating the volume is the test.
 - *Look more than once.* Stock moves during the day. Run =oq find= at the hours the user actually works, across two or three days, before committing a volume to a datacenter. =oq find --log= appends each result to a file so the pattern is visible.
 - *Know what failure looks like.* A create against a datacenter that ran out returns HTTP 400 with a text message. =oq up= reports that as "no RTX 5090 in <datacenter> right now", re-runs =oq find=, and stops. It never silently switches GPU or datacenter.
 - *Fallbacks, chosen by the user, not the tool.*
@@ -151,23 +131,23 @@ orgPlanSequence('journey', {
     {id: 'bill', label: 'RunPod billing'},
     {id: 'volume', label: 'Network volume'}
   ],
-  init: {state: 'no current pod, no key', bill: 'volume only', volume: 'model from an earlier run, or empty'},
+  init: {state: 'no current pod, no key', bill: 'volume only', volume: 'engine build + model from an earlier run, or empty'},
   steps: [
     {ph: 'up', from: 'cli', to: 'cli', tag: 'spec',
      label: 'oq up|read config, check stock, generate API key',
      note: 'Key is made locally and never committed, as in the example (README, Security).',
      state: {state: 'key file written'}},
     {ph: 'up', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'POST /v2/pods: RTX 5090, 64 GB RAM, Strata image,|volume, 22/tcp, bootstrap in env, stopAt, restarts NEVER',
+     label: 'POST /v2/pods: RTX 5090, stock image, volume,|22/tcp, bootstrap in env, stopAt, restarts NEVER',
      note: 'Bootstrap-in-env as in the example create-templates.sh. stopAt and restarts.policy are REST v2 fields per RunPod docs.',
      state: {bill: 'GPU billing per second starts', state: 'pod id written'}},
     {ph: 'up', from: 'pod', to: 'vol', tag: 'spec',
-     label: 'Strata image: reuse or download model',
-     note: 'Prebuilt image, so nothing is compiled. First run downloads about 32 GB of model files plus the drafter.',
-     state: {volume: 'model cached'}},
+     label: 'bootstrap: reuse or build qwengine,|reuse or download model',
+     note: 'First run builds the engine and downloads about 47 GB. Build time on a pod is unmeasured.',
+     state: {volume: 'engine build + model cached'}},
     {ph: 'up', from: 'pod', to: 'pod', tag: 'spec',
-     label: 'start sshd, then Strata|1,048,576 context, API key, localhost only',
-     note: 'Settings follow the Yushell recipe. The API is never exposed publicly.'},
+     label: 'start sshd, then qwengine-serve|--host 127.0.0.1 --port 8004 --api-key ...',
+     note: 'Flags as used in ls-ads deploy/start.sh. The API is never exposed publicly.'},
     {ph: 'up', from: 'cli', to: 'pod', tag: 'spec',
      label: 'open tunnel, poll /health until ready|print elapsed time',
      note: 'Startup is paid for every session, so it is always reported.'},
@@ -193,10 +173,10 @@ Two deliberate departures from the example, both forced by RunPod's current docs
 - *REST API instead of =runpodctl=.* Only the REST API documents an auto-stop time, a minimum host RAM and a no-restart policy. It also removes an install.
 - *SSH tunnel instead of the HTTP proxy.* The proxy's 100-second limit would cut long replies. The tunnel still gives opencode one fixed local URL, so the example's Python proxy is not needed.
 
-1. *Config.* =oq.env.example= with every knob in one place: datacenter, volume id, GPU id, minimum RAM, default window, the pinned Strata image tag, the pinned model revision, context size (1,048,576), local port. The real =oq.env= is gitignored.
+1. *Config.* =oq.env.example= with every knob in one place: datacenter, volume id, GPU id, default window, the pinned qwengine commit, the pinned model revision, context size, local port. The real =oq.env= is gitignored.
 2. *Finding a GPU.* =oq find [--log]= as described under Prerequisites.
-3. *Engine settings, kept separate from RunPod.* =engine/strata.env= and =engine/config= hold everything about serving the model: image tag, model files and revision, 1,048,576 context, drafter, API key variable. Nothing in them mentions RunPod, so a local 5090 later runs the same image with the same settings under =podman= and opencode keeps the same URL.
-4. *Pod bootstrap.* =pod/bootstrap.sh=, the RunPod-only wrapper, passed in the pod's environment and run as its start command inside the Strata image. It refuses to start without the volume at =/workspace=, starts =sshd= for the registered key allowing only a forward to the API port, then hands over to the image's own entrypoint. If the server fails it exits, and the no-restart policy keeps the pod from looping.
+3. *Engine scripts, written to run anywhere.* =engine/install.sh= builds qwengine at the pinned commit and fetches the pinned model into a given directory, reusing either if present. =engine/serve.sh= starts =qwengine-serve= bound to localhost with the API key, the DFlash2 drafter, =--ctx 262144 --kv k8v8 --prefill-chunk 4096=. Neither knows about RunPod, so the same two scripts later run on a local 5090 and opencode keeps the same URL.
+4. *Pod bootstrap.* =pod/bootstrap.sh=, the RunPod-only wrapper, run inside a stock Ubuntu image. It refuses to start without the volume at =/workspace=, starts =sshd= for the registered key allowing only a forward to the API port, then calls the two engine scripts against the volume. If the server fails it exits, and the no-restart policy keeps the pod from looping.
 5. *Launcher.* =bin/oq=. Anything that spends money prints the request and stops unless given =--yes=.
    - =oq doctor=: walks the Prerequisites section and reports the first thing missing.
    - =oq volume-create=: one-time 75 GB volume.
@@ -208,36 +188,34 @@ Two deliberate departures from the example, both forced by RunPod's current docs
    - =oq ctxtest=: the context acceptance test described under Verification.
 6. *Tunnel.* =systemd/oq-tunnel.service=, a user unit running =ssh -N -L= to the current pod, restarted if it drops.
 7. *Reaper.* =bin/oq-reaper= with =systemd/oq-reaper.service= and =.timer=, every 10 minutes: terminates any pod that is past its window or sitting stopped, unless named =keep-*=.
-8. *opencode wiring.* =oq opencode= adds one provider entry pointing at the local port, declaring the model's context window as 1,048,576 so opencode manages its history against the real limit. It merges into the existing config and changes nothing else.
+8. *opencode wiring.* =oq opencode= adds one provider entry pointing at the local port, declaring the model's context window as 262,144 so opencode manages its history against the real limit. It merges into the existing config and changes nothing else.
 9. *README.* The Prerequisites section, one-time setup, daily use, costs, and the prior-art table.
 
 * Risks and open questions
 - *A 5090 may not be there when wanted.* The volume pins one datacenter, and stock there can be zero at the hour the user sits down. The prerequisite survey reduces this; it cannot remove it. A volume type that is not tied to a datacenter exists in beta, and two sources disagree on whether the REST API can attach one; worth testing once the basics work.
-- *The 1M window is the biggest unknown on rented hardware, so it is tested first.* It has been measured on a laptop 5090 with 91 GB of RAM, not on a RunPod pod. If =oq ctxtest= fails, the fallbacks in order are: a 5090 host with more RAM, a 524,288 window (the recipe measured 38.9 GiB of host memory there), then another 5090 engine. Never a bigger GPU, and never below 200K.
-- *5090 hosts with 64 GB of RAM may be scarce on RunPod.* The catalog can answer that; I could not ask it without an API key. If none exist, the 1M window does not fit there and the choice is a 524,288 window or another provider.
-- *Speed falls as the window fills, and reading is slow.* 430 tok/s short, 198 at 635K, 153 at 1M; a cold 200K prompt takes about half a minute. These are from a 24 GB laptop card; that a desktop 5090 does no worse is my inference.
-- *Strata is about half the speed of qwengine's claims on short turns.* That is the price of the full window. Because the engine settings are isolated, switching to qwengine at 256K later is a contained change.
-- *Recall at long range is one user's test.* One marked fact was recalled exactly from 1.01M tokens deep. Official figures stop at 128K.
-- *The bootstrap wraps another project's image.* Starting =sshd= inside the Strata image and then calling its entrypoint is untested; whether the image has =sshd= and what its entrypoint is get checked first.
-- *The Yushell recipe's licence is unknown.* Its settings can be reused; its files are not copied unless the licence allows.
+- *Building qwengine on the pod is untested.* The example and ls-ads both avoid it: one uses a stock engine image, the other a prebuilt one. If the on-pod build is slow or fragile, the fallback is building an image with =podman= and publishing it, which means a public container image under the user's account.
+- *256K on the standard pod is the biggest unknown, so it is tested first.* qwengine documents 256K on this card but nobody has published it running on a rented one. If =oq ctxtest= fails at 256K, the fallbacks in order are: a smaller prefill chunk, as qwengine suggests for tight cards; then the largest window that passes, as long as it is 200K or more. Below 200K, work stops and the user decides. A bigger GPU is never a fallback.
+- *35 GB of system RAM is under qwengine's 64 GB recommendation.* ls-ads ran on this pod type, but only at 32K. The plan stays on the standard pod; hosts with more RAM are only an option the user can choose if the test fails. A local rig would likely have 64 GB, so a pass on a 35 GB pod is the harder case.
+- *Speed at a full window is unknown.* The headline figures are for short prompts. Decode with 200K in the window, and the wait when a long conversation has to be re-read, may be much slower.
+- *8-bit key/value storage is what makes 256K fit.* Its effect on answer quality at long range is not quantified in what I read.
 - *=stopAt= stops, it does not terminate.* What a stopped pod on a network volume costs is not stated in the docs read. The reaper terminates stopped pods, but only while the laptop is awake.
 - *The REST create page was partly read through a summary*, so field names are confirmed against the live API with a dry-run request before anything depends on them.
-- *Strata moves fast* (a release today). The image tag and model revision are pinned; updating is a deliberate edit.
-- *The abliterated checkpoint is lightly tested:* the recipe reports exact tool calls and passes on its own small test set.
+- *qwengine moves fast* (pushed 2026-12-20). The commit and model revision are pinned; updating is a deliberate edit.
+- *The abliterated checkpoint's quality figures are the author's own.*
 - *opencode's provider config format* is from memory and will be checked against its docs when step 7 is built.
 
 * Verification
 *The gate, run before anything else is polished:* =oq ctxtest= on a rented 5090.
-- It sends prompts of about 200,000, 635,000 and 1,000,000 tokens, each with three marked facts placed early, middle and late, and asks for them back.
-- Pass: all facts returned at every size, no out-of-memory, server still healthy afterwards.
-- It records what matters for daily use at each size: seconds to read the cold prompt, decode tok/s with the window that full, seconds for a follow-up turn that reuses the cached prefix, and peak VRAM and host RAM.
-- If only the smaller sizes pass, the launcher still meets the 200K minimum and the report says which sizes failed.
-- If 200,000 fails, work stops and the fallback order under Risks applies.
+- It sends a prompt of about 250,000 tokens, close to the full 262,144 window, with three marked facts placed early, middle and late, and asks for them back.
+- Pass: all three returned, no out-of-memory, server still healthy afterwards.
+- It records what matters for daily use: seconds to read the cold prompt, decode tok/s with the window that full, seconds for a follow-up turn that reuses the cached prefix, and peak VRAM and host RAM.
+- It repeats at 200,000, the floor, so a failure at the top still shows whether the minimum holds.
+- If it fails, work stops and the fallback order under Risks applies.
 
 Then the rest:
 - =oq up= with no =--yes= prints the pod request and creates nothing.
 - =oq up --yes= ends with the startup time, and =oq smoke= passes all three checks through the tunnel.
-- A second =oq up --yes= after =oq down= reuses the cached model; compare the two startup times.
+- A second =oq up --yes= after =oq down= reuses the cached build and model; compare the two startup times.
 - =oq status= shows the pod and its cost; after =oq down= the RunPod console shows no pod.
 - =OQ_REAPER_DRY_RUN=1 oq-reaper= logs what it would kill.
 - =oq find= prints a row per datacenter, and =oq up= against a datacenter with no stock reports that plainly and creates nothing.
@@ -247,6 +225,20 @@ Then the rest:
 
 * Deferred
 Parked on 2026-12-21 at the user's direction. None of this is being built now; it is kept so the reasoning is not lost.
+
+** The full 1M window with Strata
+Parked: it needs a 5090 host with about 64 GB of system RAM, which is not the standard pod.
+
+- *The model's native window is 1,048,576 tokens* (official model card and config). qwengine stops at 256K on a 5090.
+- *The one measured route:* [[https://github.com/Niko1221/Strata][Strata]] (MIT, prebuilt container image) with [[https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF][SC117's abliterated Qwen4]], from [[https://github.com/Yushell/Qwen4-35B-A3B-SC117-Abliterated-UD-IQ4_XS-Strata-Olares-One][Yushell's recipe]] on a 24 GB laptop RTX 5090 with 91 GB RAM.
+- *Speed, one request:* 426-430 tok/s on a short essay, 198 at 635K tokens deep, 153 at 1.01M deep. Reading: 6,807 tok/s at 32K, 3,107 at 1M.
+- *Recall:* a marked fact returned exactly from 1,012,493 tokens deep. One user's test.
+- *Why it is parked:* 43.7 GiB of host memory at the 1M window (38.9 GiB at 524K), against 35 GB on the standard RunPod 5090 pod. VRAM was 22.8 GiB, so the card itself is not the limit.
+- *Cost in speed:* about half of qwengine's claimed speed on short coding turns.
+- *Other 1M data points:* a [[https://discuss.vllm.ai/t/qwen4-35b-nvfp4-rtx5090-3000tk-seg-1m-context/3281][vLLM forum post]] with a 1,019,392-token request on a desktop 5090 with 64 GB RAM (186 tok/s, recall untested, not abliterated); [[https://github.com/sfumato-ai/seppia][seppia]] at 512K on a 24 GB card (BUSL licence, abliterated build unconfirmed).
+- *To revive:* the engine scripts are isolated, so this is a swap of =engine/= plus a host-RAM filter in =oq find=.
+
+** Everything else
 
 - The bake-off of several models, and the Flash-Next and DeepSeek profiles.
 - Turning the launcher into a multi-profile tool.
