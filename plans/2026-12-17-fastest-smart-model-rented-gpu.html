@@ -3,7 +3,7 @@
 "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
 <head>
-<!-- 2026-12-21 Mon 14:05 -->
+<!-- 2026-12-21 Mon 14:11 -->
 <meta http-equiv="Content-Type" content="text/html;charset=utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>One-click abliterated Qwen4 on a rented GPU</title>
@@ -30,49 +30,51 @@
 <h2>Table of Contents</h2>
 <div id="text-table-of-contents" role="doc-toc">
 <ul>
-<li><a href="#org4018080">Goal</a></li>
-<li><a href="#org7a85f2b">Prior art</a></li>
-<li><a href="#org965185e">Findings</a>
+<li><a href="#orga2f5055">Goal</a></li>
+<li><a href="#org8068e8f">Prior art</a></li>
+<li><a href="#org7621a52">Findings</a>
 <ul>
-<li><a href="#orgb64d58a">How the example works</a></li>
-<li><a href="#org1980443">qwengine and the model</a></li>
-<li><a href="#org35f5463">Context: 200K and up on a 32 GB card</a></li>
-<li><a href="#org727dfb2">RunPod</a></li>
-<li><a href="#org492f4b8">This machine</a></li>
+<li><a href="#org48dc29b">How the example works</a></li>
+<li><a href="#org0448d4a">The model's window</a></li>
+<li><a href="#orgd55205d">Which engine gives 1M on a 5090</a></li>
+<li><a href="#org92af329">Strata</a></li>
+<li><a href="#org5b79127">qwengine, the faster alternative</a></li>
+<li><a href="#org84047d8">RunPod</a></li>
+<li><a href="#org49910ff">This machine</a></li>
 </ul>
 </li>
-<li><a href="#orgb55ad62">Prerequisites</a>
+<li><a href="#orgdbcd63e">Prerequisites</a>
 <ul>
-<li><a href="#org46d43f3">1. A funded RunPod account</a></li>
-<li><a href="#orge5f2d85">2. An API key</a></li>
-<li><a href="#orgf893717">3. An SSH public key registered with RunPod</a></li>
-<li><a href="#orgd1ded61">4. A rentable RTX 5090</a></li>
-<li><a href="#org35d4e56">5. A network volume in that datacenter</a></li>
-<li><a href="#org2905d87">6. Local tools</a></li>
+<li><a href="#org14b3493">1. A funded RunPod account</a></li>
+<li><a href="#org8abb728">2. An API key</a></li>
+<li><a href="#org38ba03f">3. An SSH public key registered with RunPod</a></li>
+<li><a href="#org532820f">4. A rentable RTX 5090</a></li>
+<li><a href="#orga87baba">5. A network volume in that datacenter</a></li>
+<li><a href="#org92a8d78">6. Local tools</a></li>
 </ul>
 </li>
-<li><a href="#org448dc76">Launch flow</a></li>
-<li><a href="#orgfb0bd92">Plan</a></li>
-<li><a href="#org0c7a6b5">Risks and open questions</a></li>
-<li><a href="#org993ea7e">Verification</a></li>
-<li><a href="#org63b7be6">Deferred</a>
+<li><a href="#orgca11d69">Launch flow</a></li>
+<li><a href="#orgac6effe">Plan</a></li>
+<li><a href="#org4025ea8">Risks and open questions</a></li>
+<li><a href="#org546be05">Verification</a></li>
+<li><a href="#org033bde5">Deferred</a>
 <ul>
-<li><a href="#org33af50e">Earlier goal</a></li>
-<li><a href="#orgf102f81">Earlier findings</a></li>
-<li><a href="#orga56ef42">Aside: Kimi K3.1 Pro and Cerebras</a></li>
-<li><a href="#org4ac8418">Earlier plan</a></li>
-<li><a href="#org47f907b">Earlier risks and open questions</a></li>
-<li><a href="#org0ffdd69">Earlier verification</a></li>
+<li><a href="#org0e98419">Earlier goal</a></li>
+<li><a href="#orgbec6488">Earlier findings</a></li>
+<li><a href="#orgc392af3">Aside: Kimi K3.1 Pro and Cerebras</a></li>
+<li><a href="#org6440f23">Earlier plan</a></li>
+<li><a href="#org45910cd">Earlier risks and open questions</a></li>
+<li><a href="#org652f21f">Earlier verification</a></li>
 </ul>
 </li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org4018080" class="outline-2">
-<h2 id="org4018080">Goal</h2>
-<div class="outline-text-2" id="text-org4018080">
+<div id="outline-container-orga2f5055" class="outline-2">
+<h2 id="orga2f5055">Goal</h2>
+<div class="outline-text-2" id="text-orga2f5055">
 <p>
-Build the Qwen4 version of <a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a>: one command rents a GPU, puts abliterated Qwen4-35B-A3B on it, and gives opencode a fixed local URL; one command turns it off. Finding a rentable card and the other prerequisites are part of the plan. Nothing else is in scope. The bake-off, the other models, the benchmarks and everything else from the earlier plan are parked under <a href="#org63b7be6">Deferred</a> at the end of this file.
+Build the Qwen4 version of <a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a>: one command rents a GPU, puts abliterated Qwen4-35B-A3B on it, and gives opencode a fixed local URL; one command turns it off. Finding a rentable card and the other prerequisites are part of the plan. Nothing else is in scope. The bake-off, the other models, the benchmarks and everything else from the earlier plan are parked under <a href="#org033bde5">Deferred</a> at the end of this file.
 </p>
 
 <p>
@@ -80,7 +82,7 @@ Two hard requirements from the user:
 </p>
 <ul class="org-ul">
 <li><b>RTX 5090 only.</b> If this proves itself, it should move unchanged to a 5090 the user owns, or to whatever consumer card follows it. No design choice may depend on a bigger card.</li>
-<li><b>At least 200K tokens of context.</b> Below that opencode is not usable for real work. The target is 262,144, the engine's documented setting for this card.</li>
+<li><b>The largest normal context, 200K at the very least.</b> The model's native window is 1,048,576 tokens, so that is the target. Below 200K opencode is not usable for real work.</li>
 </ul>
 
 <p>
@@ -88,9 +90,9 @@ Planning only. Nothing is built until this is approved.
 </p>
 </div>
 </div>
-<div id="outline-container-org7a85f2b" class="outline-2">
-<h2 id="org7a85f2b">Prior art</h2>
-<div class="outline-text-2" id="text-org7a85f2b">
+<div id="outline-container-org8068e8f" class="outline-2">
+<h2 id="org8068e8f">Prior art</h2>
+<div class="outline-text-2" id="text-org8068e8f">
 <p>
 Every repo this plan draws on, and what it takes from each. Only the two marked <b>example</b> were named by the user as the project's prior art; the rest were found while researching.
 </p>
@@ -126,9 +128,33 @@ Every repo this plan draws on, and what it takes from each. Only the two marked 
 </tr>
 
 <tr>
+<td class="org-left"><a href="https://github.com/Niko1221/Strata">Niko1221/Strata</a> (MIT, 65k stars)</td>
+<td class="org-left">inference engine with a prebuilt container image and an API key option</td>
+<td class="org-left">the engine: the only one with a measured, abliterated, 1M-context run on a 5090-class card</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://github.com/Yushell/Qwen4-35B-A3B-SC117-Abliterated-UD-IQ4_XS-Strata-Olares-One">Yushell/&hellip;Strata-Olares-One</a> (3 stars)</td>
+<td class="org-left">a measured recipe: SC117's abliterated Qwen4 on Strata at 1,048,576 context on a 24 GB laptop RTX 5090</td>
+<td class="org-left">the proof and numbers for 1M; its settings as the starting point (licence to check before copying files)</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF">SC117/Qwen4-35B-A3B-abliterated-UD-GGUF</a></td>
+<td class="org-left">the abliterated checkpoint that recipe uses</td>
+<td class="org-left">the model</td>
+</tr>
+
+<tr>
 <td class="org-left"><a href="https://github.com/satellitedown/qwengine">satellitedown/qwengine</a> (Apache-2.0, 277 stars, pushed 2026-12-20)</td>
-<td class="org-left">C++/CUDA engine for Qwen4-35B-A3B; ships the abliterated NVFP4 checkpoint</td>
-<td class="org-left">the engine and the model</td>
+<td class="org-left">C++/CUDA engine for Qwen4-35B-A3B with its own abliterated NVFP4 checkpoint</td>
+<td class="org-left">the faster alternative engine, capped at 256K</td>
+</tr>
+
+<tr>
+<td class="org-left"><a href="https://discuss.vllm.ai/t/qwen4-35b-nvfp4-rtx5090-3000tk-seg-1m-context/3281">vLLM forum post</a></td>
+<td class="org-left">one user's 1M-token request on a desktop RTX 5090 with vLLM</td>
+<td class="org-left">a second data point that 1M fits a 32 GB card</td>
 </tr>
 
 <tr>
@@ -158,13 +184,13 @@ Every repo this plan draws on, and what it takes from each. Only the two marked 
 </table>
 </div>
 </div>
-<div id="outline-container-org965185e" class="outline-2">
-<h2 id="org965185e">Findings</h2>
-<div class="outline-text-2" id="text-org965185e">
+<div id="outline-container-org7621a52" class="outline-2">
+<h2 id="org7621a52">Findings</h2>
+<div class="outline-text-2" id="text-org7621a52">
 </div>
-<div id="outline-container-orgb64d58a" class="outline-3">
-<h3 id="orgb64d58a">How the example works</h3>
-<div class="outline-text-3" id="text-orgb64d58a">
+<div id="outline-container-org48dc29b" class="outline-3">
+<h3 id="org48dc29b">How the example works</h3>
+<div class="outline-text-3" id="text-org48dc29b">
 <p>
 Read from the repo's scripts, not just its README.
 </p>
@@ -177,34 +203,120 @@ Read from the repo's scripts, not just its README.
 </ul>
 </div>
 </div>
-<div id="outline-container-org1980443" class="outline-3">
-<h3 id="org1980443">qwengine and the model</h3>
-<div class="outline-text-3" id="text-org1980443">
+<div id="outline-container-org0448d4a" class="outline-3">
+<h3 id="org0448d4a">The model's window</h3>
+<div class="outline-text-3" id="text-org0448d4a">
 <ul class="org-ul">
-<li><b>Model.</b> <code>satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated</code> v3. The engine author reports 0.9% refusals (3 of 340) against 83.8% for the stock model, by editing 7 matrices and leaving the rest byte-identical. About 47 GB to download with its draft model, per the ls-ads README.</li>
-<li><b>Server.</b> <code>qwengine-serve</code> takes <code>--model-dir</code>, <code>--dflash-dir</code>, <code>--host</code>, <code>--port</code>, <code>--api-key</code>, <code>--ctx</code>, <code>--kv</code>, <code>--dense</code>, <code>--prefill-chunk</code> and <code>--spec</code> (seen in ls-ads's <code>deploy/start.sh</code>). It serves OpenAI and Anthropic APIs on one port, default 8004.</li>
-<li><b>Build.</b> CMake with the <code>install</code> preset and CUDA architecture <code>120a</code>; a bootstrap script fetches a private CUDA toolkit, so no system CUDA install is needed (seen in ls-ads's <code>Dockerfile</code>).</li>
-<li><b>Needs.</b> At least 24 GB VRAM, NVIDIA driver 580 or newer, at least 32 GB RAM with 64 GB recommended on 24-32 GB cards.</li>
-<li><b>Speed on an RTX 5090, author's figures.</b> 405 tok/s with no speculation; 820-912 tok/s on sampled coding turns with the DFlash2 drafter; model load about 2 seconds.</li>
-<li><b>One real deployment.</b> ls-ads reports first readiness about 4 minutes after allocation on a Secure Cloud RTX 5090, first download included, using a prebuilt image and a 75 GB volume. They tested at a 32,768-token context only.</li>
+<li><b>1,048,576 tokens, natively.</b> The official model card says "Context Length: 1,048,576 natively" and the published config has <code>max_position_embeddings</code> at that value. It is not a stretched 256K window.</li>
+<li><b>Official long-range quality figures stop at 128K.</b> Unsloth's retrieval tests score 1.000 at 32K, 64K and 128K. Nothing official covers 256K to 1M.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org35f5463" class="outline-3">
-<h3 id="org35f5463">Context: 200K and up on a 32 GB card</h3>
-<div class="outline-text-3" id="text-org35f5463">
+<div id="outline-container-orgd55205d" class="outline-3">
+<h3 id="orgd55205d">Which engine gives 1M on a 5090</h3>
+<div class="outline-text-3" id="text-orgd55205d">
+<table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
+
+
+<colgroup>
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+
+<col  class="org-left" />
+</colgroup>
+<thead>
+<tr>
+<th scope="col" class="org-left">Engine</th>
+<th scope="col" class="org-left">Largest context shown on a 5090-class card</th>
+<th scope="col" class="org-left">Speed, one request</th>
+<th scope="col" class="org-left">Abliterated build</th>
+<th scope="col" class="org-left">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="org-left">Strata (recommended)</td>
+<td class="org-left">1,048,576, measured, with a marked fact recalled from 1,012,493 tokens deep</td>
+<td class="org-left">426-430 tok/s on an essay; 198 at 635K deep; 153 at 1.01M deep</td>
+<td class="org-left">yes, measured with it</td>
+<td class="org-left">24 GB laptop card, 91 GB RAM; MIT; prebuilt image</td>
+</tr>
+
+<tr>
+<td class="org-left">vLLM</td>
+<td class="org-left">1,019,392-token request completed</td>
+<td class="org-left">185.7 tok/s at 1M deep; 43 s to first token</td>
+<td class="org-left">not confirmed for vLLM's format</td>
+<td class="org-left">desktop 5090, 64 GB RAM; recall at 1M "remains untested"</td>
+</tr>
+
+<tr>
+<td class="org-left">qwengine</td>
+<td class="org-left">256K, documented, not measured on a rented card</td>
+<td class="org-left">405 plain; 820-912 sampled coding</td>
+<td class="org-left">yes, ships one</td>
+<td class="org-left">fastest on short turns, but a quarter of the window</td>
+</tr>
+
+<tr>
+<td class="org-left">seppia</td>
+<td class="org-left">512K at 2-bit key/value storage; 1M claimed</td>
+<td class="org-left">470 tok/s at 224K deep (on a 4090)</td>
+<td class="org-left">not confirmed</td>
+<td class="org-left">fastest at depth; BUSL licence, free for personal use</td>
+</tr>
+
+<tr>
+<td class="org-left">Basalt</td>
+<td class="org-left">a 1M-token request passed</td>
+<td class="org-left">114 tok/s at 1M</td>
+<td class="org-left">several exist</td>
+<td class="org-left">from a benchmark roundup, not read directly</td>
+</tr>
+</tbody>
+</table>
+
+<p>
+All figures are from each engine's author or one user. The Strata row is from <a href="https://github.com/Yushell/Qwen4-35B-A3B-SC117-Abliterated-UD-IQ4_XS-Strata-Olares-One">Yushell's recipe</a>; the vLLM row from the forum post.
+</p>
+
 <ul class="org-ul">
-<li><b>qwengine documents it.</b> Its supported-GPU table gives the RTX 5090 a default of 256K context with 8-bit key/value storage (<code>k8v8</code>) and 4096-token prefill chunks. It says the context memory is paged in on demand and that a full 256K fits on 24-32 GB cards; on a 24 GB card it quotes 22.45 GiB for 256K with the drafter loaded.</li>
-<li><b>Nobody has published it measured on a rented 5090.</b> The README's 5090 speed figures are short coding turns. Its only long-context claim is that one drafter mode is 8-13% faster at 256K. The one real RunPod deployment ran 32K.</li>
-<li><b>What is unknown.</b> Decode speed with 200K already in the window, how long a cold 200K prompt takes to read (the README's 32K tok/s prefill would make it about 6 seconds), and whether the 35 GB of host RAM is enough at that size.</li>
-<li><b>256K is the ceiling here,</b> so the margin above the 200K floor is small. The model itself is advertised with a 1M window.</li>
-<li><b>Other 5090 engines claim more,</b> if qwengine falls short: <a href="https://github.com/sfumato-ai/seppia">seppia</a> advertises 1M context on a 24 GB card (BUSL licence, free for personal use), and Basalt is reported passing a 1M-token request on a 24 GB laptop 5090 at 114 tok/s (<a href="https://github.com/lifeidle/qwen4-35b-a3b-benchmarks">lifeidle benchmarks</a>). Neither has an abliterated build confirmed for it in what I read.</li>
+<li><b>Why Strata.</b> It is the only row where the abliterated model, the full window and a recall test were all measured together.</li>
+<li><b>What it costs in speed.</b> Roughly half of qwengine's claimed coding speed on short turns. Speed also falls as the window fills.</li>
+<li><b>Reading is the slow part.</b> Strata reads 6,807 tok/s at 32K and 3,107 at 1M in that recipe. A cold 200K prompt is about half a minute; a cold 1M prompt is over five minutes. Cached conversation prefixes avoid re-reading, which is what makes a long session bearable.</li>
+<li><b>It needs more host RAM than the standard pod has.</b> The recipe measured 43.7 GiB of process memory at the 1M window, 10.31 GiB of it conversation state held in host RAM. The standard RunPod 5090 pod has 35 GB.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org727dfb2" class="outline-3">
-<h3 id="org727dfb2">RunPod</h3>
-<div class="outline-text-3" id="text-org727dfb2">
+<div id="outline-container-org92af329" class="outline-3">
+<h3 id="org92af329">Strata</h3>
+<div class="outline-text-3" id="text-org92af329">
+<ul class="org-ul">
+<li><b>Prebuilt image.</b> <code>ghcr.io/niko1221/strata:&lt;version&gt;-cuda13</code> for RTX 20 to 50 series, needing NVIDIA driver 580 or newer. It downloads and prepares a model on first start and keeps it on a data volume (<code>docs/DOCKER.md</code>). So nothing has to be compiled on the pod.</li>
+<li><b>API key and coding-app setup</b> are documented in the same file; I read its contents list and image section, not those parts.</li>
+<li><b>Releases are frequent.</b> v0.2.37 came out today, so the image tag is pinned.</li>
+<li><b>The measured recipe</b> used Strata 0.1.77 with 8-bit conversation state streamed to host RAM, the DFlash2 drafter, one request at a time, and SC117's abliterated UD-IQ4_XS files: 20.52 GB plus an 11.52 GB table.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org5b79127" class="outline-3">
+<h3 id="org5b79127">qwengine, the faster alternative</h3>
+<div class="outline-text-3" id="text-org5b79127">
+<ul class="org-ul">
+<li>Its own abliterated NVFP4 checkpoint; the author reports 0.9% refusals (3 of 340) against 83.8% stock.</li>
+<li>405 tok/s plain and 820-912 on sampled coding turns on an RTX 5090, author's figures.</li>
+<li>Documented at 256K context on a 5090. Has to be compiled; <a href="https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated">ls-ads</a> ran it on a RunPod 5090 at 32K and was ready in about 4 minutes.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org84047d8" class="outline-3">
+<h3 id="org84047d8">RunPod</h3>
+<div class="outline-text-3" id="text-org84047d8">
 <p>
 From RunPod's own docs, fetched 2026-12-21 by a fetch agent, unless marked.
 </p>
@@ -221,9 +333,9 @@ From RunPod's own docs, fetched 2026-12-21 by a fetch agent, unless marked.
 </ul>
 </div>
 </div>
-<div id="outline-container-org492f4b8" class="outline-3">
-<h3 id="org492f4b8">This machine</h3>
-<div class="outline-text-3" id="text-org492f4b8">
+<div id="outline-container-org49910ff" class="outline-3">
+<h3 id="org49910ff">This machine</h3>
+<div class="outline-text-3" id="text-org49910ff">
 <ul class="org-ul">
 <li>Present: <code>curl</code>, <code>jq</code>, <code>ssh</code>, <code>python3</code>, <code>systemctl</code>, <code>podman</code>, an ed25519 SSH key.</li>
 <li>Missing: <code>opencode</code>, <code>bd</code>, <code>runpodctl</code> (the launcher will not need <code>runpodctl</code>).</li>
@@ -232,16 +344,16 @@ From RunPod's own docs, fetched 2026-12-21 by a fetch agent, unless marked.
 </div>
 </div>
 </div>
-<div id="outline-container-orgb55ad62" class="outline-2">
-<h2 id="orgb55ad62">Prerequisites</h2>
-<div class="outline-text-2" id="text-orgb55ad62">
+<div id="outline-container-orgdbcd63e" class="outline-2">
+<h2 id="orgdbcd63e">Prerequisites</h2>
+<div class="outline-text-2" id="text-orgdbcd63e">
 <p>
 Everything that has to be true before <code>oq up</code> can work. Steps 1-3 are the user's to do; I cannot create an account, pay, or issue a key. <code>oq doctor</code> checks every line of this section and says which one is missing.
 </p>
 </div>
-<div id="outline-container-org46d43f3" class="outline-3">
-<h3 id="org46d43f3">1. A funded RunPod account</h3>
-<div class="outline-text-3" id="text-org46d43f3">
+<div id="outline-container-org14b3493" class="outline-3">
+<h3 id="org14b3493">1. A funded RunPod account</h3>
+<div class="outline-text-3" id="text-org14b3493">
 <ul class="org-ul">
 <li>Create the account and add credit. $10 is the minimum deposit and covers about seven hours of an RTX 5090.</li>
 <li>The first pod needs at least one hour of credit ($1.39) in the balance or the create is refused.</li>
@@ -250,36 +362,36 @@ Everything that has to be true before <code>oq up</code> can work. Steps 1-3 are
 </ul>
 </div>
 </div>
-<div id="outline-container-orge5f2d85" class="outline-3">
-<h3 id="orge5f2d85">2. An API key</h3>
-<div class="outline-text-3" id="text-orge5f2d85">
+<div id="outline-container-org8abb728" class="outline-3">
+<h3 id="org8abb728">2. An API key</h3>
+<div class="outline-text-3" id="text-org8abb728">
 <ul class="org-ul">
 <li>Console, Settings, API Keys. It needs to read the GPU catalog and to create and delete pods and network volumes; "All" does that, or a restricted key with <code>catalog:read</code> and <code>pods:write</code>.</li>
 <li>RunPod shows the key once. It goes in <code>~/.config/oq/runpod.key</code> with mode 600, never in the repo.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-orgf893717" class="outline-3">
-<h3 id="orgf893717">3. An SSH public key registered with RunPod</h3>
-<div class="outline-text-3" id="text-orgf893717">
+<div id="outline-container-org38ba03f" class="outline-3">
+<h3 id="org38ba03f">3. An SSH public key registered with RunPod</h3>
+<div class="outline-text-3" id="text-org38ba03f">
 <ul class="org-ul">
 <li>Console, Settings, SSH Public Keys: paste <code>~/.ssh/id_ed25519.pub</code>. The pod only accepts the tunnel from a registered key.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-orgd1ded61" class="outline-3">
-<h3 id="orgd1ded61">4. A rentable RTX 5090</h3>
-<div class="outline-text-3" id="text-orgd1ded61">
+<div id="outline-container-org532820f" class="outline-3">
+<h3 id="org532820f">4. A rentable RTX 5090</h3>
+<div class="outline-text-3" id="text-org532820f">
 <p>
 This decides the datacenter, and the datacenter is then fixed by the volume, so it is worth doing properly.
 </p>
 
 <ul class="org-ul">
-<li><b>Look.</b> <code>oq find</code> queries the catalog for <code>NVIDIA GeForce RTX 5090</code> on Secure Cloud and prints one row per datacenter: region, availability, and whether hosts with more RAM exist there (it repeats the query with <code>minRamPerGpu</code> at 48 and 64).</li>
+<li><b>Look.</b> <code>oq find</code> queries the catalog for <code>NVIDIA GeForce RTX 5090</code> on Secure Cloud and prints one row per datacenter: region, availability, and whether hosts with 64 GB of RAM exist there (it repeats the query with <code>minRamPerGpu</code> at 64).</li>
 <li><b>Choose by these, in order.</b>
 <ol class="org-ol">
 <li>Availability HIGH or MEDIUM. LOW is likely to fail at create time.</li>
-<li>Hosts with 64 GB RAM or more, since qwengine recommends that on a 32 GB card and the 200K context makes it matter more.</li>
+<li>Hosts with 64 GB RAM or more. This is a requirement, not a preference: the 1M window measured 43.7 GiB of host memory and the standard 5090 pod has 35 GB.</li>
 <li>Nearest region, for latency on every keystroke of a conversation.</li>
 <li>Network volumes offered there. The docs do not list which datacenters have them; creating the volume is the test.</li>
 </ol></li>
@@ -295,17 +407,17 @@ This decides the datacenter, and the datacenter is then fixed by the volume, so 
 </ul>
 </div>
 </div>
-<div id="outline-container-org35d4e56" class="outline-3">
-<h3 id="org35d4e56">5. A network volume in that datacenter</h3>
-<div class="outline-text-3" id="text-org35d4e56">
+<div id="outline-container-orga87baba" class="outline-3">
+<h3 id="orga87baba">5. A network volume in that datacenter</h3>
+<div class="outline-text-3" id="text-orga87baba">
 <ul class="org-ul">
 <li><code>oq volume-create --yes</code> makes a 75 GB Standard volume there and writes its id into <code>oq.env</code>. Billing for it starts immediately and continues until it is deleted.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org2905d87" class="outline-3">
-<h3 id="org2905d87">6. Local tools</h3>
-<div class="outline-text-3" id="text-org2905d87">
+<div id="outline-container-org92a8d78" class="outline-3">
+<h3 id="org92a8d78">6. Local tools</h3>
+<div class="outline-text-3" id="text-org92a8d78">
 <ul class="org-ul">
 <li>Already here: <code>curl</code>, <code>jq</code>, <code>ssh</code>, <code>python3</code>, <code>systemctl</code>.</li>
 <li>To install: <code>opencode</code>.</li>
@@ -315,9 +427,9 @@ This decides the datacenter, and the datacenter is then fixed by the volume, so 
 </div>
 </div>
 </div>
-<div id="outline-container-org448dc76" class="outline-2">
-<h2 id="org448dc76">Launch flow</h2>
-<div class="outline-text-2" id="text-org448dc76">
+<div id="outline-container-orgca11d69" class="outline-2">
+<h2 id="orgca11d69">Launch flow</h2>
+<div class="outline-text-2" id="text-orgca11d69">
 <style>
 .opseq{font:13px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#1b1f23;margin:1em 0}
 .opseq .bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #ddd;padding:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -485,23 +597,23 @@ orgPlanSequence('journey', {
     {id: 'bill', label: 'RunPod billing'},
     {id: 'volume', label: 'Network volume'}
   ],
-  init: {state: 'no current pod, no key', bill: 'volume only', volume: 'engine build + model from an earlier run, or empty'},
+  init: {state: 'no current pod, no key', bill: 'volume only', volume: 'model from an earlier run, or empty'},
   steps: [
     {ph: 'up', from: 'cli', to: 'cli', tag: 'spec',
      label: 'oq up|read config, check stock, generate API key',
      note: 'Key is made locally and never committed, as in the example (README, Security).',
      state: {state: 'key file written'}},
     {ph: 'up', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'POST /v2/pods: RTX 5090, stock image, volume,|22/tcp, bootstrap in env, stopAt, restarts NEVER',
+     label: 'POST /v2/pods: RTX 5090, 64 GB RAM, Strata image,|volume, 22/tcp, bootstrap in env, stopAt, restarts NEVER',
      note: 'Bootstrap-in-env as in the example create-templates.sh. stopAt and restarts.policy are REST v2 fields per RunPod docs.',
      state: {bill: 'GPU billing per second starts', state: 'pod id written'}},
     {ph: 'up', from: 'pod', to: 'vol', tag: 'spec',
-     label: 'bootstrap: reuse or build qwengine,|reuse or download model',
-     note: 'First run builds the engine and downloads about 47 GB. Build time on a pod is unmeasured.',
-     state: {volume: 'engine build + model cached'}},
+     label: 'Strata image: reuse or download model',
+     note: 'Prebuilt image, so nothing is compiled. First run downloads about 32 GB of model files plus the drafter.',
+     state: {volume: 'model cached'}},
     {ph: 'up', from: 'pod', to: 'pod', tag: 'spec',
-     label: 'start sshd, then qwengine-serve|--host 127.0.0.1 --port 8004 --api-key ...',
-     note: 'Flags as used in ls-ads deploy/start.sh. The API is never exposed publicly.'},
+     label: 'start sshd, then Strata|1,048,576 context, API key, localhost only',
+     note: 'Settings follow the Yushell recipe. The API is never exposed publicly.'},
     {ph: 'up', from: 'cli', to: 'pod', tag: 'spec',
      label: 'open tunnel, poll /health until ready|print elapsed time',
      note: 'Startup is paid for every session, so it is always reported.'},
@@ -520,9 +632,9 @@ orgPlanSequence('journey', {
 </script>
 </div>
 </div>
-<div id="outline-container-orgfb0bd92" class="outline-2">
-<h2 id="orgfb0bd92">Plan</h2>
-<div class="outline-text-2" id="text-orgfb0bd92">
+<div id="outline-container-orgac6effe" class="outline-2">
+<h2 id="orgac6effe">Plan</h2>
+<div class="outline-text-2" id="text-orgac6effe">
 <p>
 All new files; the repo is empty. Bash with <code>curl</code> and <code>jq</code> for the launcher and bootstrap, stdlib Python for the reaper.
 </p>
@@ -534,10 +646,10 @@ Two deliberate departures from the example, both forced by RunPod's current docs
 <li><b>REST API instead of <code>runpodctl</code>.</b> Only the REST API documents an auto-stop time, a minimum host RAM and a no-restart policy. It also removes an install.</li>
 <li><b>SSH tunnel instead of the HTTP proxy.</b> The proxy's 100-second limit would cut long replies. The tunnel still gives opencode one fixed local URL, so the example's Python proxy is not needed.</li>
 
-<li><b>Config.</b> <code>oq.env.example</code> with every knob in one place: datacenter, volume id, GPU id, minimum RAM, default window, the pinned qwengine commit, the pinned model revision, context size, local port. The real <code>oq.env</code> is gitignored.</li>
+<li><b>Config.</b> <code>oq.env.example</code> with every knob in one place: datacenter, volume id, GPU id, minimum RAM, default window, the pinned Strata image tag, the pinned model revision, context size (1,048,576), local port. The real <code>oq.env</code> is gitignored.</li>
 <li><b>Finding a GPU.</b> <code>oq find [--log]</code> as described under Prerequisites.</li>
-<li><b>Engine scripts, written to run anywhere.</b> <code>engine/install.sh</code> builds qwengine at the pinned commit and fetches the pinned model into a given directory, reusing either if present. <code>engine/serve.sh</code> starts <code>qwengine-serve</code> bound to localhost with the API key, the DFlash2 drafter, <code>--ctx 262144 --kv k8v8 --prefill-chunk 4096</code>. Neither knows about RunPod, so the same two scripts later run on a local 5090 and opencode keeps the same URL.</li>
-<li><b>Pod bootstrap.</b> <code>pod/bootstrap.sh</code>, the RunPod-only wrapper, run inside a stock Ubuntu image. It refuses to start without the volume at <code>/workspace</code>, starts <code>sshd</code> for the registered key allowing only a forward to the API port, then calls the two engine scripts against the volume. If the server fails it exits, and the no-restart policy keeps the pod from looping.</li>
+<li><b>Engine settings, kept separate from RunPod.</b> <code>engine/strata.env</code> and <code>engine/config</code> hold everything about serving the model: image tag, model files and revision, 1,048,576 context, drafter, API key variable. Nothing in them mentions RunPod, so a local 5090 later runs the same image with the same settings under <code>podman</code> and opencode keeps the same URL.</li>
+<li><b>Pod bootstrap.</b> <code>pod/bootstrap.sh</code>, the RunPod-only wrapper, passed in the pod's environment and run as its start command inside the Strata image. It refuses to start without the volume at <code>/workspace</code>, starts <code>sshd</code> for the registered key allowing only a forward to the API port, then hands over to the image's own entrypoint. If the server fails it exits, and the no-restart policy keeps the pod from looping.</li>
 <li><b>Launcher.</b> <code>bin/oq</code>. Anything that spends money prints the request and stops unless given <code>--yes</code>.
 <ul class="org-ul">
 <li><code>oq doctor</code>: walks the Prerequisites section and reports the first thing missing.</li>
@@ -551,41 +663,43 @@ Two deliberate departures from the example, both forced by RunPod's current docs
 </ul></li>
 <li><b>Tunnel.</b> <code>systemd/oq-tunnel.service</code>, a user unit running <code>ssh -N -L</code> to the current pod, restarted if it drops.</li>
 <li><b>Reaper.</b> <code>bin/oq-reaper</code> with <code>systemd/oq-reaper.service</code> and <code>.timer</code>, every 10 minutes: terminates any pod that is past its window or sitting stopped, unless named <code>keep-*</code>.</li>
-<li><b>opencode wiring.</b> <code>oq opencode</code> adds one provider entry pointing at the local port, declaring the model's context window as 262,144 so opencode manages its history against the real limit. It merges into the existing config and changes nothing else.</li>
+<li><b>opencode wiring.</b> <code>oq opencode</code> adds one provider entry pointing at the local port, declaring the model's context window as 1,048,576 so opencode manages its history against the real limit. It merges into the existing config and changes nothing else.</li>
 <li><b>README.</b> The Prerequisites section, one-time setup, daily use, costs, and the prior-art table.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org0c7a6b5" class="outline-2">
-<h2 id="org0c7a6b5">Risks and open questions</h2>
-<div class="outline-text-2" id="text-org0c7a6b5">
+<div id="outline-container-org4025ea8" class="outline-2">
+<h2 id="org4025ea8">Risks and open questions</h2>
+<div class="outline-text-2" id="text-org4025ea8">
 <ul class="org-ul">
 <li><b>A 5090 may not be there when wanted.</b> The volume pins one datacenter, and stock there can be zero at the hour the user sits down. The prerequisite survey reduces this; it cannot remove it. A volume type that is not tied to a datacenter exists in beta, and two sources disagree on whether the REST API can attach one; worth testing once the basics work.</li>
-<li><b>Building qwengine on the pod is untested.</b> The example and ls-ads both avoid it: one uses a stock engine image, the other a prebuilt one. If the on-pod build is slow or fragile, the fallback is building an image with <code>podman</code> and publishing it, which means a public container image under the user's account.</li>
-<li><b>The 200K requirement is the biggest unknown, so it is tested first.</b> qwengine documents 256K on this card but nobody has published it running on a rented one. If <code>oq ctxtest</code> fails, the order of fallbacks is: a 5090 host with more RAM, then a smaller prefill chunk as qwengine suggests for tight cards, then another 5090 engine (seppia or Basalt). Never a bigger GPU.</li>
-<li><b>35 GB of system RAM is under qwengine's 64 GB recommendation.</b> ls-ads ran on this pod type, but only at 32K. <code>minRamPerGpu</code> may find bigger 5090 hosts. A local rig would have 64 GB, so a pass on a 35 GB pod is the harder case.</li>
-<li><b>Speed at a full window is unknown.</b> The headline figures are for short prompts. Decode with 200K in the window, and the wait when a long conversation has to be re-read, may be much slower.</li>
-<li><b>8-bit key/value storage is what makes 256K fit.</b> Its effect on answer quality at long range is not quantified in what I read.</li>
+<li><b>The 1M window is the biggest unknown on rented hardware, so it is tested first.</b> It has been measured on a laptop 5090 with 91 GB of RAM, not on a RunPod pod. If <code>oq ctxtest</code> fails, the fallbacks in order are: a 5090 host with more RAM, a 524,288 window (the recipe measured 38.9 GiB of host memory there), then another 5090 engine. Never a bigger GPU, and never below 200K.</li>
+<li><b>5090 hosts with 64 GB of RAM may be scarce on RunPod.</b> The catalog can answer that; I could not ask it without an API key. If none exist, the 1M window does not fit there and the choice is a 524,288 window or another provider.</li>
+<li><b>Speed falls as the window fills, and reading is slow.</b> 430 tok/s short, 198 at 635K, 153 at 1M; a cold 200K prompt takes about half a minute. These are from a 24 GB laptop card; that a desktop 5090 does no worse is my inference.</li>
+<li><b>Strata is about half the speed of qwengine's claims on short turns.</b> That is the price of the full window. Because the engine settings are isolated, switching to qwengine at 256K later is a contained change.</li>
+<li><b>Recall at long range is one user's test.</b> One marked fact was recalled exactly from 1.01M tokens deep. Official figures stop at 128K.</li>
+<li><b>The bootstrap wraps another project's image.</b> Starting <code>sshd</code> inside the Strata image and then calling its entrypoint is untested; whether the image has <code>sshd</code> and what its entrypoint is get checked first.</li>
+<li><b>The Yushell recipe's licence is unknown.</b> Its settings can be reused; its files are not copied unless the licence allows.</li>
 <li><b><code>stopAt</code> stops, it does not terminate.</b> What a stopped pod on a network volume costs is not stated in the docs read. The reaper terminates stopped pods, but only while the laptop is awake.</li>
 <li><b>The REST create page was partly read through a summary</b>, so field names are confirmed against the live API with a dry-run request before anything depends on them.</li>
-<li><b>qwengine moves fast</b> (pushed 2026-12-20). The commit and model revision are pinned; updating is a deliberate edit.</li>
-<li><b>The abliterated checkpoint's quality figures are the author's own.</b></li>
+<li><b>Strata moves fast</b> (a release today). The image tag and model revision are pinned; updating is a deliberate edit.</li>
+<li><b>The abliterated checkpoint is lightly tested:</b> the recipe reports exact tool calls and passes on its own small test set.</li>
 <li><b>opencode's provider config format</b> is from memory and will be checked against its docs when step 7 is built.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org993ea7e" class="outline-2">
-<h2 id="org993ea7e">Verification</h2>
-<div class="outline-text-2" id="text-org993ea7e">
+<div id="outline-container-org546be05" class="outline-2">
+<h2 id="org546be05">Verification</h2>
+<div class="outline-text-2" id="text-org546be05">
 <p>
 <b>The gate, run before anything else is polished:</b> <code>oq ctxtest</code> on a rented 5090.
 </p>
 <ul class="org-ul">
-<li>It sends a prompt of about 200,000 tokens with three marked facts placed early, middle and late, and asks for them back.</li>
-<li>Pass: all three returned, no out-of-memory, server still healthy afterwards.</li>
-<li>It records what matters for daily use: seconds to read the cold prompt, decode tok/s with the window that full, seconds for a follow-up turn that reuses the cached prefix, and peak VRAM and host RAM.</li>
-<li>It repeats at 250,000 to show the margin.</li>
-<li>If it fails, work stops and the fallback order under Risks applies.</li>
+<li>It sends prompts of about 200,000, 635,000 and 1,000,000 tokens, each with three marked facts placed early, middle and late, and asks for them back.</li>
+<li>Pass: all facts returned at every size, no out-of-memory, server still healthy afterwards.</li>
+<li>It records what matters for daily use at each size: seconds to read the cold prompt, decode tok/s with the window that full, seconds for a follow-up turn that reuses the cached prefix, and peak VRAM and host RAM.</li>
+<li>If only the smaller sizes pass, the launcher still meets the 200K minimum and the report says which sizes failed.</li>
+<li>If 200,000 fails, work stops and the fallback order under Risks applies.</li>
 </ul>
 
 <p>
@@ -594,7 +708,7 @@ Then the rest:
 <ul class="org-ul">
 <li><code>oq up</code> with no <code>--yes</code> prints the pod request and creates nothing.</li>
 <li><code>oq up --yes</code> ends with the startup time, and <code>oq smoke</code> passes all three checks through the tunnel.</li>
-<li>A second <code>oq up --yes</code> after <code>oq down</code> reuses the cached build and model; compare the two startup times.</li>
+<li>A second <code>oq up --yes</code> after <code>oq down</code> reuses the cached model; compare the two startup times.</li>
 <li><code>oq status</code> shows the pod and its cost; after <code>oq down</code> the RunPod console shows no pod.</li>
 <li><code>OQ_REAPER_DRY_RUN=1 oq-reaper</code> logs what it would kill.</li>
 <li><code>oq find</code> prints a row per datacenter, and <code>oq up</code> against a datacenter with no stock reports that plainly and creates nothing.</li>
@@ -604,9 +718,9 @@ Then the rest:
 </ul>
 </div>
 </div>
-<div id="outline-container-org63b7be6" class="outline-2">
-<h2 id="org63b7be6">Deferred</h2>
-<div class="outline-text-2" id="text-org63b7be6">
+<div id="outline-container-org033bde5" class="outline-2">
+<h2 id="org033bde5">Deferred</h2>
+<div class="outline-text-2" id="text-org033bde5">
 <p>
 Parked on 2026-12-21 at the user's direction. None of this is being built now; it is kept so the reasoning is not lost.
 </p>
@@ -624,21 +738,21 @@ Parked on 2026-12-21 at the user's direction. None of this is being built now; i
 The sections below are the earlier plan, unchanged apart from being moved here.
 </p>
 </div>
-<div id="outline-container-org33af50e" class="outline-3">
-<h3 id="org33af50e">Earlier goal</h3>
-<div class="outline-text-3" id="text-org33af50e">
+<div id="outline-container-org0e98419" class="outline-3">
+<h3 id="org0e98419">Earlier goal</h3>
+<div class="outline-text-3" id="text-org0e98419">
 <p>
 Get one interactive conversation answering as fast as possible from an uncensored open model that is smart enough for planning technology projects, on a GPU rented only while in use, and know what that costs per hour. The earlier answer assumed Qwen3.8 Flash-Next on one RTX PRO 6000. Research for this plan shows the <b>model</b> choice moves speed by 3-4x and the GPU choice barely moves it, so the plan is a model-agnostic launcher plus a short paid bake-off of three candidates, with the user judging which is smart enough.
 </p>
 </div>
 </div>
-<div id="outline-container-orgf102f81" class="outline-3">
-<h3 id="orgf102f81">Earlier findings</h3>
-<div class="outline-text-3" id="text-orgf102f81">
+<div id="outline-container-orgbec6488" class="outline-3">
+<h3 id="orgbec6488">Earlier findings</h3>
+<div class="outline-text-3" id="text-orgbec6488">
 </div>
-<div id="outline-container-org23e9745" class="outline-4">
-<h4 id="org23e9745">What sets single-conversation speed</h4>
-<div class="outline-text-4" id="text-org23e9745">
+<div id="outline-container-orgb332a0c" class="outline-4">
+<h4 id="orgb332a0c">What sets single-conversation speed</h4>
+<div class="outline-text-4" id="text-orgb332a0c">
 <p>
 tok/s = decode steps per second x tokens accepted per step.
 </p>
@@ -655,9 +769,9 @@ Consequence: pick the smallest Blackwell card that holds the whole model, then s
 </p>
 </div>
 </div>
-<div id="outline-container-org7efffce" class="outline-4">
-<h4 id="org7efffce">The workload is necklace, not chat</h4>
-<div class="outline-text-4" id="text-org7efffce">
+<div id="outline-container-org33e93d4" class="outline-4">
+<h4 id="org33e93d4">The workload is necklace, not chat</h4>
+<div class="outline-text-4" id="text-org33e93d4">
 <p>
 The user's <a href="https://github.com/soniccyclone/necklace">necklace</a> skills make the model check itself against running code instead of reasoning from source. That changes what "fast" has to mean.
 </p>
@@ -673,9 +787,9 @@ The user's <a href="https://github.com/soniccyclone/necklace">necklace</a> skill
 </ul>
 </div>
 </div>
-<div id="outline-container-orgb9af72c" class="outline-4">
-<h4 id="orgb9af72c">Choosing the test ticket</h4>
-<div class="outline-text-4" id="text-orgb9af72c">
+<div id="outline-container-org0416817" class="outline-4">
+<h4 id="org0416817">Choosing the test ticket</h4>
+<div class="outline-text-4" id="text-org0416817">
 <p>
 The earlier draft used the fixture in the necklace repo. It is not good enough to decide the project on.
 </p>
@@ -860,9 +974,9 @@ Run only for candidates that score on chibicc, with a two-hour budget.
 </ul>
 </div>
 </div>
-<div id="outline-container-org45e052b" class="outline-4">
-<h4 id="org45e052b">Intelligence: no open model scores near Opus</h4>
-<div class="outline-text-4" id="text-org45e052b">
+<div id="outline-container-orgc507053" class="outline-4">
+<h4 id="orgc507053">Intelligence: no open model scores near Opus</h4>
+<div class="outline-text-4" id="text-orgc507053">
 <p>
 Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch agent on 2026-12-17. Abliterated variants are not scored anywhere.
 </p>
@@ -974,9 +1088,9 @@ Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch 
 </ul>
 </div>
 </div>
-<div id="outline-container-org212dadb" class="outline-4">
-<h4 id="org212dadb">Speed: single request, by candidate</h4>
-<div class="outline-text-4" id="text-org212dadb">
+<div id="outline-container-org9990753" class="outline-4">
+<h4 id="org9990753">Speed: single request, by candidate</h4>
+<div class="outline-text-4" id="text-org9990753">
 <p>
 All figures are single-request decode. Almost all are reported by the engine's own author and most use coding prompts, which run faster than conversation.
 </p>
@@ -1073,9 +1187,9 @@ All figures are single-request decode. Almost all are reported by the engine's o
 </ul>
 </div>
 </div>
-<div id="outline-container-org6066a03" class="outline-4">
-<h4 id="org6066a03">Rental prices</h4>
-<div class="outline-text-4" id="text-org6066a03">
+<div id="outline-container-org742d665" class="outline-4">
+<h4 id="org742d665">Rental prices</h4>
+<div class="outline-text-4" id="text-org742d665">
 <p>
 RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pricing</a> (marked updated 2026-12-11), billed per second, no spot tier.
 </p>
@@ -1161,9 +1275,9 @@ RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pric
 </ul>
 </div>
 </div>
-<div id="outline-container-orgfe65af7" class="outline-4">
-<h4 id="orgfe65af7">Prior art to copy</h4>
-<div class="outline-text-4" id="text-orgfe65af7">
+<div id="outline-container-org5dececf" class="outline-4">
+<h4 id="org5dececf">Prior art to copy</h4>
+<div class="outline-text-4" id="text-org5dececf">
 <ul class="org-ul">
 <li><a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a>: fixed local proxy, pod id in a state file, three-layer auto-shutdown, locally generated API key. Its services are macOS LaunchAgents; this machine is Fedora.</li>
 <li><a href="https://github.com/pt9912/runpod-qwen38-flash-next">pt9912/runpod-qwen38-flash-next</a>: RunPod REST API lifecycle with dry-run by default, network volume creation, startup time measurements.</li>
@@ -1173,24 +1287,24 @@ RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pric
 </div>
 </div>
 </div>
-<div id="outline-container-orga56ef42" class="outline-3">
-<h3 id="orga56ef42">Aside: Kimi K3.1 Pro and Cerebras</h3>
-<div class="outline-text-3" id="text-orga56ef42">
+<div id="outline-container-orgc392af3" class="outline-3">
+<h3 id="orgc392af3">Aside: Kimi K3.1 Pro and Cerebras</h3>
+<div class="outline-text-3" id="text-orgc392af3">
 <p>
 Kimi K3.1 Pro is the smartest open-weight model (index 47 against Qwen4's 25). The question is whether a hosted copy can beat a self-hosted abliterated Qwen4 on speed without ever refusing.
 </p>
 </div>
-<div id="outline-container-org2445f84" class="outline-4">
-<h4 id="org2445f84">Can you actually get it on Cerebras?</h4>
-<div class="outline-text-4" id="text-org2445f84">
+<div id="outline-container-org94a87fa" class="outline-4">
+<h4 id="org94a87fa">Can you actually get it on Cerebras?</h4>
+<div class="outline-text-4" id="text-org94a87fa">
 <p>
 Not as an individual. Cerebras's pay-as-you-go catalogue lists three models and no Kimi. Kimi K3.1 Pro appears only under Dedicated Inference, which is "available to enterprise customers" by contacting sales, with no price or speed published (<a href="https://inference-docs.cerebras.ai/dedicated/overview.md">Cerebras dedicated docs</a>, <a href="https://inference-docs.cerebras.ai/models/overview">shared catalogue</a>). The 937 tok/s figure comes from a single zero-star bounty repo.
 </p>
 </div>
 </div>
-<div id="outline-container-orgf970c82" class="outline-4">
-<h4 id="orgf970c82">Side by side</h4>
-<div class="outline-text-4" id="text-orgf970c82">
+<div id="outline-container-org4606c6d" class="outline-4">
+<h4 id="org4606c6d">Side by side</h4>
+<div class="outline-text-4" id="text-org4606c6d">
 <table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
 
 
@@ -1275,9 +1389,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </p>
 </div>
 </div>
-<div id="outline-container-org5b7864f" class="outline-4">
-<h4 id="org5b7864f">Reading it</h4>
-<div class="outline-text-4" id="text-org5b7864f">
+<div id="outline-container-org9d83619" class="outline-4">
+<h4 id="org9d83619">Reading it</h4>
+<div class="outline-text-4" id="text-org9d83619">
 <ul class="org-ul">
 <li><b>For embedded work, neither should refuse.</b> The risk only appears with security topics.</li>
 <li><b>On security topics the evidence for Kimi is mixed.</b> It refused nothing on two cyber evaluations, which were agentic defence and range tasks, but refuses almost every prompt on general harmful-request sets. Where an exploit-writing request lands between those is untested here. Artificial Analysis itself notes that a zero-refusal run does not guarantee production requests are accepted.</li>
@@ -1289,9 +1403,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </div>
 </div>
 </div>
-<div id="outline-container-org4ac8418" class="outline-3">
-<h3 id="org4ac8418">Earlier plan</h3>
-<div class="outline-text-3" id="text-org4ac8418">
+<div id="outline-container-org6440f23" class="outline-3">
+<h3 id="org6440f23">Earlier plan</h3>
+<div class="outline-text-3" id="text-org6440f23">
 <ol class="org-ol">
 <li><b>Launcher skeleton.</b> <code>bin/oq</code> with <code>up &lt;profile&gt;</code>, <code>down</code>, <code>status</code>, <code>bench</code>; bash plus a stdlib-Python proxy, matching the prior art. Every command that spends money is a dry run unless given <code>--yes</code>.</li>
 <li><b>Profiles.</b> One file per candidate under <code>profiles/</code>, holding GPU type and count, container image, model repo and revision, engine flags, volume size, and expected hourly price:
@@ -1312,9 +1426,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </ol>
 </div>
 </div>
-<div id="outline-container-org47f907b" class="outline-3">
-<h3 id="org47f907b">Earlier risks and open questions</h3>
-<div class="outline-text-3" id="text-org47f907b">
+<div id="outline-container-org45910cd" class="outline-3">
+<h3 id="org45910cd">Earlier risks and open questions</h3>
+<div class="outline-text-3" id="text-org45910cd">
 <ul class="org-ul">
 <li><b>Speed figures are mostly self-reported by engine authors on coding prompts.</b> Conversation speed for Qwen4 may be nearer 350-450 than 700+. The bake-off measures it.</li>
 <li><b>"Smart enough" is unproven for Qwen4-35B-A3B.</b> It scores 25 against Flash-Next's 28. If the user rejects it, the fast path is gone and the choice is Flash-Next at about 210-270 or DeepSeek at about 143.</li>
@@ -1335,9 +1449,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </ul>
 </div>
 </div>
-<div id="outline-container-org0ffdd69" class="outline-3">
-<h3 id="org0ffdd69">Earlier verification</h3>
-<div class="outline-text-3" id="text-org0ffdd69">
+<div id="outline-container-org652f21f" class="outline-3">
+<h3 id="org652f21f">Earlier verification</h3>
+<div class="outline-text-3" id="text-org652f21f">
 <ul class="org-ul">
 <li><code>oq up &lt;profile&gt;</code> with no <code>--yes</code> prints the request and creates nothing.</li>
 <li><code>oq up &lt;profile&gt; --yes</code> ends with a reply from <code>curl 127.0.0.1:&lt;port&gt;/v1/chat/completions</code> and prints the startup time.</li>
@@ -1352,7 +1466,7 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 <div id="postamble" class="status">
 <p class="date">Date: 2026-12-21</p>
 <p class="author">Author: Nathan Barlow</p>
-<p class="date">Created: 2026-12-21 Mon 14:05</p>
+<p class="date">Created: 2026-12-21 Mon 14:11</p>
 <p class="validation"><a href="https://validator.w3.org/check?uri=referer">Validate</a></p>
 </div>
 </body>
