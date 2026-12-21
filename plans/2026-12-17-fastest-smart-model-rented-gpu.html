@@ -3,7 +3,7 @@
 "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
 <head>
-<!-- 2026-12-21 Mon 13:29 -->
+<!-- 2026-12-21 Mon 13:59 -->
 <meta http-equiv="Content-Type" content="text/html;charset=utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>One-click abliterated Qwen4 on a rented GPU</title>
@@ -30,38 +30,48 @@
 <h2>Table of Contents</h2>
 <div id="text-table-of-contents" role="doc-toc">
 <ul>
-<li><a href="#org25750ca">Goal</a></li>
-<li><a href="#org49095a5">Prior art</a></li>
-<li><a href="#org7a421e6">Findings</a>
+<li><a href="#org7201abd">Goal</a></li>
+<li><a href="#org4c44ba8">Prior art</a></li>
+<li><a href="#org9a9a3dd">Findings</a>
 <ul>
-<li><a href="#org2724cca">How the example works</a></li>
-<li><a href="#org7ff4aa5">qwengine and the model</a></li>
-<li><a href="#orgcb0d2a7">RunPod</a></li>
-<li><a href="#org73e5c43">This machine</a></li>
+<li><a href="#org2516e3c">How the example works</a></li>
+<li><a href="#orgec8ded5">qwengine and the model</a></li>
+<li><a href="#org65c484e">RunPod</a></li>
+<li><a href="#org3d3b1f1">This machine</a></li>
 </ul>
 </li>
-<li><a href="#org784d380">Launch flow</a></li>
-<li><a href="#orgb87635c">Plan</a></li>
-<li><a href="#orgb08f6d5">Risks and open questions</a></li>
-<li><a href="#orga8e9b66">Verification</a></li>
-<li><a href="#org2fe47f0">Deferred</a>
+<li><a href="#org8943f86">Prerequisites</a>
 <ul>
-<li><a href="#org63d8068">Earlier goal</a></li>
-<li><a href="#org3687a27">Earlier findings</a></li>
-<li><a href="#orgdff0be2">Aside: Kimi K3.1 Pro and Cerebras</a></li>
-<li><a href="#org7b6d48e">Earlier plan</a></li>
-<li><a href="#org75f02cd">Earlier risks and open questions</a></li>
-<li><a href="#orgc88b089">Earlier verification</a></li>
+<li><a href="#org77852e2">1. A funded RunPod account</a></li>
+<li><a href="#org4a913f9">2. An API key</a></li>
+<li><a href="#org208dfca">3. An SSH public key registered with RunPod</a></li>
+<li><a href="#org42dcdb6">4. A rentable RTX 5090</a></li>
+<li><a href="#orge5ffb56">5. A network volume in that datacenter</a></li>
+<li><a href="#org4773d60">6. Local tools</a></li>
+</ul>
+</li>
+<li><a href="#orga7ce9bd">Launch flow</a></li>
+<li><a href="#org49dda9f">Plan</a></li>
+<li><a href="#orgf366fc1">Risks and open questions</a></li>
+<li><a href="#org8927e43">Verification</a></li>
+<li><a href="#orgd2ae8a9">Deferred</a>
+<ul>
+<li><a href="#orgb2f8b84">Earlier goal</a></li>
+<li><a href="#orgf30ef3b">Earlier findings</a></li>
+<li><a href="#org7397f70">Aside: Kimi K3.1 Pro and Cerebras</a></li>
+<li><a href="#orga52e7d0">Earlier plan</a></li>
+<li><a href="#org60bcbaa">Earlier risks and open questions</a></li>
+<li><a href="#org95bb35c">Earlier verification</a></li>
 </ul>
 </li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org25750ca" class="outline-2">
-<h2 id="org25750ca">Goal</h2>
-<div class="outline-text-2" id="text-org25750ca">
+<div id="outline-container-org7201abd" class="outline-2">
+<h2 id="org7201abd">Goal</h2>
+<div class="outline-text-2" id="text-org7201abd">
 <p>
-Build the Qwen4 version of <a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a>: one command rents a GPU, puts abliterated Qwen4-35B-A3B on it, and gives opencode a fixed local URL; one command turns it off. Nothing else is in scope. The bake-off, the other models, the benchmarks and everything else from the earlier plan are parked under <a href="#org2fe47f0">Deferred</a> at the end of this file.
+Build the Qwen4 version of <a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a>: one command rents a GPU, puts abliterated Qwen4-35B-A3B on it, and gives opencode a fixed local URL; one command turns it off. Finding a rentable card and the other prerequisites are part of the plan. Nothing else is in scope. The bake-off, the other models, the benchmarks and everything else from the earlier plan are parked under <a href="#orgd2ae8a9">Deferred</a> at the end of this file.
 </p>
 
 <p>
@@ -69,9 +79,9 @@ Planning only. Nothing is built until this is approved.
 </p>
 </div>
 </div>
-<div id="outline-container-org49095a5" class="outline-2">
-<h2 id="org49095a5">Prior art</h2>
-<div class="outline-text-2" id="text-org49095a5">
+<div id="outline-container-org4c44ba8" class="outline-2">
+<h2 id="org4c44ba8">Prior art</h2>
+<div class="outline-text-2" id="text-org4c44ba8">
 <p>
 Every repo this plan draws on, and what it takes from each. Only the two marked <b>example</b> were named by the user as the project's prior art; the rest were found while researching.
 </p>
@@ -97,7 +107,7 @@ Every repo this plan draws on, and what it takes from each. Only the two marked 
 <tr>
 <td class="org-left"><a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a> (<b>example</b>, MIT)</td>
 <td class="org-left">one command: RunPod RTX PRO 6000, abliterated Qwen3.8-27B on SGLang, wired into a local agent</td>
-<td class="org-left">the whole shape: launcher, bootstrap script passed to a stock image through the pod's environment, fixed local proxy, three-layer cost guard, locally generated API key</td>
+<td class="org-left">the whole shape: launcher, bootstrap script passed to a stock image through the pod's environment, one fixed local URL, layered cost guard, locally generated API key</td>
 </tr>
 
 <tr>
@@ -115,13 +125,13 @@ Every repo this plan draws on, and what it takes from each. Only the two marked 
 <tr>
 <td class="org-left"><a href="https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated">ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated</a> (no licence, 0 stars)</td>
 <td class="org-left">the same model, engine, GPU and cloud as this plan, driven by a <code>pod.py</code> CLI over an SSH tunnel</td>
-<td class="org-left">proof it works and its measurements; the exact <code>qwengine-serve</code> flags; no code, since it has no licence</td>
+<td class="org-left">proof it works and its measurements; the exact <code>qwengine-serve</code> flags; the SSH-tunnel approach; no code, since it has no licence</td>
 </tr>
 
 <tr>
 <td class="org-left"><a href="https://github.com/pt9912/runpod-qwen38-flash-next">pt9912/runpod-qwen38-flash-next</a></td>
 <td class="org-left">RunPod lifecycle scripts for Flash-Next on vLLM</td>
-<td class="org-left">dry-run by default, network-volume handling, the warning that a crashed pod restarts in a loop and keeps billing</td>
+<td class="org-left">dry-run by default, a stock check per datacenter before creating, network-volume handling, the warning that a crashed pod restarts in a loop and keeps billing</td>
 </tr>
 
 <tr>
@@ -139,13 +149,13 @@ Every repo this plan draws on, and what it takes from each. Only the two marked 
 </table>
 </div>
 </div>
-<div id="outline-container-org7a421e6" class="outline-2">
-<h2 id="org7a421e6">Findings</h2>
-<div class="outline-text-2" id="text-org7a421e6">
+<div id="outline-container-org9a9a3dd" class="outline-2">
+<h2 id="org9a9a3dd">Findings</h2>
+<div class="outline-text-2" id="text-org9a9a3dd">
 </div>
-<div id="outline-container-org2724cca" class="outline-3">
-<h3 id="org2724cca">How the example works</h3>
-<div class="outline-text-3" id="text-org2724cca">
+<div id="outline-container-org2516e3c" class="outline-3">
+<h3 id="org2516e3c">How the example works</h3>
+<div class="outline-text-3" id="text-org2516e3c">
 <p>
 Read from the repo's scripts, not just its README.
 </p>
@@ -158,9 +168,9 @@ Read from the repo's scripts, not just its README.
 </ul>
 </div>
 </div>
-<div id="outline-container-org7ff4aa5" class="outline-3">
-<h3 id="org7ff4aa5">qwengine and the model</h3>
-<div class="outline-text-3" id="text-org7ff4aa5">
+<div id="outline-container-orgec8ded5" class="outline-3">
+<h3 id="orgec8ded5">qwengine and the model</h3>
+<div class="outline-text-3" id="text-orgec8ded5">
 <ul class="org-ul">
 <li><b>Model.</b> <code>satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated</code> v3. The engine author reports 0.9% refusals (3 of 340) against 83.8% for the stock model, by editing 7 matrices and leaving the rest byte-identical. About 47 GB to download with its draft model, per the ls-ads README.</li>
 <li><b>Server.</b> <code>qwengine-serve</code> takes <code>--model-dir</code>, <code>--dflash-dir</code>, <code>--host</code>, <code>--port</code>, <code>--api-key</code>, <code>--ctx</code>, <code>--kv</code>, <code>--dense</code>, <code>--prefill-chunk</code> and <code>--spec</code> (seen in ls-ads's <code>deploy/start.sh</code>). It serves OpenAI and Anthropic APIs on one port, default 8004.</li>
@@ -171,30 +181,122 @@ Read from the repo's scripts, not just its README.
 </ul>
 </div>
 </div>
-<div id="outline-container-orgcb0d2a7" class="outline-3">
-<h3 id="orgcb0d2a7">RunPod</h3>
-<div class="outline-text-3" id="text-orgcb0d2a7">
+<div id="outline-container-org65c484e" class="outline-3">
+<h3 id="org65c484e">RunPod</h3>
+<div class="outline-text-3" id="text-org65c484e">
+<p>
+From RunPod's own docs, fetched 2026-12-21 by a fetch agent, unless marked.
+</p>
 <ul class="org-ul">
-<li>RTX 5090 on Secure Cloud: 32 GB VRAM, 35 GB RAM, 9 vCPUs, $1.39/hour, billed per second (<a href="https://www.runpod.io/pricing">pricing page</a>, marked updated 2026-12-11).</li>
-<li>Network volume: $0.09/GB/month, so 75 GB is $6.75/month. It lives in one datacenter and the pod must be created there.</li>
-<li>ls-ads hit HTTP 400 on create when stock ran out, and succeeded on retry.</li>
+<li><b>The card.</b> GPU id <code>NVIDIA GeForce RTX 5090</code>, 32 GB VRAM, $1.39/hour on Secure Cloud, billed per second. The pricing page listed 35 GB RAM and 9 vCPUs with it on 2026-12-11.</li>
+<li><b>Stock is queryable.</b> <code>GET https://api.runpod.io/v2/catalog/gpus?include=AVAILABILITY&amp;product=POD</code> returns each GPU with <code>availability</code> (NONE, LOW, MEDIUM, HIGH) and a <code>dataCenters</code> list with per-datacenter availability. It accepts <code>minRamPerGpu</code> and <code>cloud</code> filters. <code>runpodctl gpu list</code> and <code>runpodctl datacenter list</code> show the same from the CLI.</li>
+<li><b>Stock is a hint, not a reservation.</b> A create can still fail. With no capacity the API answers HTTP 400 with only a human-readable message; 402 means not enough balance.</li>
+<li><b>Pod create.</b> <code>POST /v2/pods</code> takes <code>gpu.id</code>, <code>gpu.minRamPerGpu</code>, <code>dataCenterIds</code>, <code>cloud</code>, <code>image</code>, <code>env</code>, <code>ports</code>, <code>disk</code>, <code>mounts.network</code>, <code>stopAt</code> (auto-stop time) and <code>restarts.policy</code> (ALWAYS by default, or NEVER).</li>
+<li><b>The example's shutdown flag is not in today's docs.</b> <code>runpodctl pod create</code> no longer documents <code>--terminate-after</code>. The REST field is <code>stopAt</code>, which stops the pod; it does not terminate it.</li>
+<li><b>The HTTP proxy cuts connections at 100 seconds.</b> RunPod's proxy runs through Cloudflare, which "enforces a maximum connection time of 100 seconds" and returns HTTP 524. Whether streamed replies are exempt is not documented. The example relies on this proxy.</li>
+<li><b>SSH is the other route.</b> Expose <code>22/tcp</code> and the pod gets a public IP and port; RunPod passes the account's registered public key to the container.</li>
+<li><b>Network volumes.</b> Secure Cloud only, mounted at <code>/workspace</code>, size can grow but not shrink, and the pod has to be created in the volume's datacenter. Price is $0.09/GB/month on two docs pages and $0.07 on a third; 75 GB is $5.25-6.75/month.</li>
+<li><b>Account rules.</b> Deposits start at $10. A pod needs at least one hour of credit for its configuration. The default spend cap is $80/hour. At a zero balance a pod with a network volume is stopped. Credits are non-refundable.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org73e5c43" class="outline-3">
-<h3 id="org73e5c43">This machine</h3>
-<div class="outline-text-3" id="text-org73e5c43">
+<div id="outline-container-org3d3b1f1" class="outline-3">
+<h3 id="org3d3b1f1">This machine</h3>
+<div class="outline-text-3" id="text-org3d3b1f1">
 <ul class="org-ul">
-<li>Present: <code>ssh</code>, <code>podman</code>, <code>jq</code>, <code>python3</code>, <code>systemctl</code>, an ed25519 SSH key.</li>
-<li>Missing: <code>runpodctl</code>, <code>opencode</code>, <code>bd</code>.</li>
+<li>Present: <code>curl</code>, <code>jq</code>, <code>ssh</code>, <code>python3</code>, <code>systemctl</code>, <code>podman</code>, an ed25519 SSH key.</li>
+<li>Missing: <code>opencode</code>, <code>bd</code>, <code>runpodctl</code> (the launcher will not need <code>runpodctl</code>).</li>
 <li>The project repo holds only <code>LICENSE</code> and <code>plans/</code>.</li>
 </ul>
 </div>
 </div>
 </div>
-<div id="outline-container-org784d380" class="outline-2">
-<h2 id="org784d380">Launch flow</h2>
-<div class="outline-text-2" id="text-org784d380">
+<div id="outline-container-org8943f86" class="outline-2">
+<h2 id="org8943f86">Prerequisites</h2>
+<div class="outline-text-2" id="text-org8943f86">
+<p>
+Everything that has to be true before <code>oq up</code> can work. Steps 1-3 are the user's to do; I cannot create an account, pay, or issue a key. <code>oq doctor</code> checks every line of this section and says which one is missing.
+</p>
+</div>
+<div id="outline-container-org77852e2" class="outline-3">
+<h3 id="org77852e2">1. A funded RunPod account</h3>
+<div class="outline-text-3" id="text-org77852e2">
+<ul class="org-ul">
+<li>Create the account and add credit. $10 is the minimum deposit and covers about seven hours of an RTX 5090.</li>
+<li>The first pod needs at least one hour of credit ($1.39) in the balance or the create is refused.</li>
+<li>Credits are non-refundable, so start small.</li>
+<li>The default spend cap of $80/hour is far above anything here; no change needed.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org4a913f9" class="outline-3">
+<h3 id="org4a913f9">2. An API key</h3>
+<div class="outline-text-3" id="text-org4a913f9">
+<ul class="org-ul">
+<li>Console, Settings, API Keys. It needs to read the GPU catalog and to create and delete pods and network volumes; "All" does that, or a restricted key with <code>catalog:read</code> and <code>pods:write</code>.</li>
+<li>RunPod shows the key once. It goes in <code>~/.config/oq/runpod.key</code> with mode 600, never in the repo.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org208dfca" class="outline-3">
+<h3 id="org208dfca">3. An SSH public key registered with RunPod</h3>
+<div class="outline-text-3" id="text-org208dfca">
+<ul class="org-ul">
+<li>Console, Settings, SSH Public Keys: paste <code>~/.ssh/id_ed25519.pub</code>. The pod only accepts the tunnel from a registered key.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org42dcdb6" class="outline-3">
+<h3 id="org42dcdb6">4. A rentable RTX 5090</h3>
+<div class="outline-text-3" id="text-org42dcdb6">
+<p>
+This decides the datacenter, and the datacenter is then fixed by the volume, so it is worth doing properly.
+</p>
+
+<ul class="org-ul">
+<li><b>Look.</b> <code>oq find</code> queries the catalog for <code>NVIDIA GeForce RTX 5090</code> on Secure Cloud and prints one row per datacenter: region, availability, and whether hosts with more RAM exist there (it repeats the query with <code>minRamPerGpu</code> at 48 and 64).</li>
+<li><b>Choose by these, in order.</b>
+<ol class="org-ol">
+<li>Availability HIGH or MEDIUM. LOW is likely to fail at create time.</li>
+<li>Hosts with 64 GB RAM or more, since qwengine recommends that on a 32 GB card.</li>
+<li>Nearest region, for latency on every keystroke of a conversation.</li>
+<li>Network volumes offered there. The docs do not list which datacenters have them; creating the volume is the test.</li>
+</ol></li>
+<li><b>Look more than once.</b> Stock moves during the day. Run <code>oq find</code> at the hours the user actually works, across two or three days, before committing a volume to a datacenter. <code>oq find --log</code> appends each result to a file so the pattern is visible.</li>
+<li><b>Know what failure looks like.</b> A create against a datacenter that ran out returns HTTP 400 with a text message. <code>oq up</code> reports that as "no RTX 5090 in &lt;datacenter&gt; right now", re-runs <code>oq find</code>, and stops. It never silently switches GPU or datacenter.</li>
+<li><b>Fallbacks, chosen by the user, not the tool.</b>
+<ul class="org-ul">
+<li>A second datacenter with its own volume: about $6 a month more, and a second first-run download.</li>
+<li>An RTX PRO 6000 in the same datacenter at $2.69/hour. qwengine supports it and it has 188 GB of RAM.</li>
+<li>RunPod's queued create, which waits for capacity. Its docs say some plans lack it.</li>
+</ul></li>
+<li>I cannot check stock today: the catalog needs an API key.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-orge5ffb56" class="outline-3">
+<h3 id="orge5ffb56">5. A network volume in that datacenter</h3>
+<div class="outline-text-3" id="text-orge5ffb56">
+<ul class="org-ul">
+<li><code>oq volume-create --yes</code> makes a 75 GB Standard volume there and writes its id into <code>oq.env</code>. Billing for it starts immediately and continues until it is deleted.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org4773d60" class="outline-3">
+<h3 id="org4773d60">6. Local tools</h3>
+<div class="outline-text-3" id="text-org4773d60">
+<ul class="org-ul">
+<li>Already here: <code>curl</code>, <code>jq</code>, <code>ssh</code>, <code>python3</code>, <code>systemctl</code>.</li>
+<li>To install: <code>opencode</code>.</li>
+<li>Not needed for the launcher, needed later for necklace: <code>bd</code>.</li>
+<li>Optional: a Hugging Face token. The model and drafter are public.</li>
+</ul>
+</div>
+</div>
+</div>
+<div id="outline-container-orga7ce9bd" class="outline-2">
+<h2 id="orga7ce9bd">Launch flow</h2>
+<div class="outline-text-2" id="text-orga7ce9bd">
 <style>
 .opseq{font:13px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#1b1f23;margin:1em 0}
 .opseq .bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #ddd;padding:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -347,7 +449,7 @@ window.orgPlanSequence = function (rootId, spec) {
 orgPlanSequence('journey', {
   lanes: [
     {id: 'cli', label: 'oq CLI', sub: 'laptop'},
-    {id: 'proxy', label: 'Local proxy', sub: '127.0.0.1'},
+    {id: 'proxy', label: 'SSH tunnel', sub: '127.0.0.1:8004'},
     {id: 'rp', label: 'RunPod API'},
     {id: 'pod', label: 'Pod', sub: 'RTX 5090'},
     {id: 'vol', label: 'Network volume'}
@@ -365,29 +467,29 @@ orgPlanSequence('journey', {
   init: {state: 'no current pod, no key', bill: 'volume only', volume: 'engine build + model from an earlier run, or empty'},
   steps: [
     {ph: 'up', from: 'cli', to: 'cli', tag: 'spec',
-     label: 'oq up|read config, generate API key',
+     label: 'oq up|read config, check stock, generate API key',
      note: 'Key is made locally and never committed, as in the example (README, Security).',
      state: {state: 'key file written'}},
     {ph: 'up', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'create pod: RTX 5090, stock image, volume,|port 8004, bootstrap in env, terminate-after',
-     note: 'Same mechanism as create-templates.sh in the example. Ports and timer must be set at creation.',
+     label: 'POST /v2/pods: RTX 5090, stock image, volume,|22/tcp, bootstrap in env, stopAt, restarts NEVER',
+     note: 'Bootstrap-in-env as in the example create-templates.sh. stopAt and restarts.policy are REST v2 fields per RunPod docs.',
      state: {bill: 'GPU billing per second starts', state: 'pod id written'}},
     {ph: 'up', from: 'pod', to: 'vol', tag: 'spec',
      label: 'bootstrap: reuse or build qwengine,|reuse or download model',
      note: 'First run builds the engine and downloads about 47 GB. Build time on a pod is unmeasured.',
      state: {volume: 'engine build + model cached'}},
     {ph: 'up', from: 'pod', to: 'pod', tag: 'spec',
-     label: 'qwengine-serve --api-key ... --port 8004',
-     note: 'Flags as used in ls-ads deploy/start.sh.'},
+     label: 'start sshd, then qwengine-serve|--host 127.0.0.1 --port 8004 --api-key ...',
+     note: 'Flags as used in ls-ads deploy/start.sh. The API is never exposed publicly.'},
     {ph: 'up', from: 'cli', to: 'pod', tag: 'spec',
-     label: 'poll /health until ready|print elapsed time',
+     label: 'open tunnel, poll /health until ready|print elapsed time',
      note: 'Startup is paid for every session, so it is always reported.'},
     {ph: 'use', from: 'proxy', to: 'pod', tag: 'spec',
-     label: 'opencode -> fixed local URL -> pod URL|key injected',
-     note: 'Port of bin/qwen38-proxy from the example: reads the state file per request, 503 if no pod, browser User-Agent.'},
+     label: 'opencode -> 127.0.0.1:8004 -> pod',
+     note: 'Replaces the example proxy: RunPod HTTP proxy closes connections at 100 seconds (RunPod expose-ports docs).'},
     {ph: 'use', from: 'cli', to: 'rp', tag: 'spec',
-     label: 'reaper timer: any pod past its window?',
-     note: 'systemd user timer in place of the example LaunchAgent.'},
+     label: 'reaper timer: any pod past its window?|terminate it',
+     note: 'systemd user timer in place of the example LaunchAgent. Needed because stopAt only stops.'},
     {ph: 'down', from: 'cli', to: 'rp', tag: 'spec',
      label: 'oq down|terminate pod',
      note: 'Volume survives; container disk does not.',
@@ -397,67 +499,75 @@ orgPlanSequence('journey', {
 </script>
 </div>
 </div>
-<div id="outline-container-orgb87635c" class="outline-2">
-<h2 id="orgb87635c">Plan</h2>
-<div class="outline-text-2" id="text-orgb87635c">
+<div id="outline-container-org49dda9f" class="outline-2">
+<h2 id="org49dda9f">Plan</h2>
+<div class="outline-text-2" id="text-org49dda9f">
 <p>
-All new files; the repo is empty. Bash for the launcher and bootstrap, stdlib Python for the proxy and reaper, as in the example.
+All new files; the repo is empty. Bash with <code>curl</code> and <code>jq</code> for the launcher and bootstrap, stdlib Python for the reaper.
 </p>
 
-<ol class="org-ol">
-<li><b>Config.</b> <code>oq.env.example</code> with every knob in one place: datacenter, volume id, GPU type, default window, the pinned qwengine commit, the pinned model revision, context size, local port. The real <code>oq.env</code> is gitignored.</li>
-<li><b>Pod bootstrap.</b> <code>pod/bootstrap.sh</code>, run inside a stock Ubuntu image. It refuses to start without the volume mounted. It builds qwengine at the pinned commit into the volume, or reuses the build if one for that commit is already there. It downloads the model to the volume, or reuses it. Then it starts <code>qwengine-serve</code> with the API key, the DFlash2 drafter and <code>--ctx auto</code>. On a failed start it exits instead of looping.</li>
-<li><b>Launcher.</b> <code>bin/oq</code> with these commands. Anything that spends money prints what it would do and stops unless given <code>--yes</code>.
+<p>
+Two deliberate departures from the example, both forced by RunPod's current docs:
+</p>
 <ul class="org-ul">
-<li><code>oq doctor</code>: checks <code>runpodctl</code> is installed and logged in, the config is filled in, the volume exists.</li>
-<li><code>oq volume-create</code>: one-time 75 GB volume in the chosen datacenter.</li>
-<li><code>oq up [hours]</code>: generates the key, creates the pod with the bootstrap in its environment and a server-side terminate-after (default 2 hours), records the pod id, waits for <code>/health</code>, prints how long startup took.</li>
-<li><code>oq status</code>: running pods, age, cost so far.</li>
-<li><code>oq logs</code>: the bootstrap and server log.</li>
-<li><code>oq down</code>: terminates the pod and clears local state.</li>
+<li><b>REST API instead of <code>runpodctl</code>.</b> Only the REST API documents an auto-stop time, a minimum host RAM and a no-restart policy. It also removes an install.</li>
+<li><b>SSH tunnel instead of the HTTP proxy.</b> The proxy's 100-second limit would cut long replies. The tunnel still gives opencode one fixed local URL, so the example's Python proxy is not needed.</li>
+
+<li><b>Config.</b> <code>oq.env.example</code> with every knob in one place: datacenter, volume id, GPU id, minimum RAM, default window, the pinned qwengine commit, the pinned model revision, context size, local port. The real <code>oq.env</code> is gitignored.</li>
+<li><b>Finding a GPU.</b> <code>oq find [--log]</code> as described under Prerequisites.</li>
+<li><b>Pod bootstrap.</b> <code>pod/bootstrap.sh</code>, run inside a stock Ubuntu image. It refuses to start without the volume at <code>/workspace</code>. It starts <code>sshd</code> for the registered key, allowing only a forward to the API port. It builds qwengine at the pinned commit into the volume, or reuses the build for that commit. It downloads the model to the volume, or reuses it. Then it starts <code>qwengine-serve</code> bound to localhost with the API key, the DFlash2 drafter and <code>--ctx auto</code>. If the server fails it exits, and the no-restart policy keeps the pod from looping.</li>
+<li><b>Launcher.</b> <code>bin/oq</code>. Anything that spends money prints the request and stops unless given <code>--yes</code>.
+<ul class="org-ul">
+<li><code>oq doctor</code>: walks the Prerequisites section and reports the first thing missing.</li>
+<li><code>oq volume-create</code>: one-time 75 GB volume.</li>
+<li><code>oq up [hours]</code>: checks stock, generates the key, creates the pod with the bootstrap in its environment, <code>stopAt</code> set to the window (default 2 hours) and restarts off; records the pod id; opens the tunnel; waits for <code>/health</code>; prints how long startup took.</li>
+<li><code>oq status</code>: running and stopped pods, age, cost so far.</li>
+<li><code>oq logs</code>: the bootstrap and server log over SSH.</li>
+<li><code>oq down</code>: terminates the pod, closes the tunnel, clears local state.</li>
 <li><code>oq smoke</code>: lists models, streams a completion, makes one tool call, prints tok/s.</li>
 </ul></li>
-<li><b>Local proxy.</b> <code>bin/oq-proxy</code>, a port of the example's proxy, on a fixed localhost port. <code>systemd/oq-proxy.service</code> as a user unit.</li>
-<li><b>Reaper.</b> <code>bin/oq-reaper</code> with <code>systemd/oq-reaper.service</code> and <code>.timer</code>, every 10 minutes, same <code>keep-</code> rule as the example.</li>
-<li><b>opencode wiring.</b> <code>oq opencode</code> adds one provider entry pointing at the local proxy. It merges into the existing config and changes nothing else.</li>
-<li><b>README.</b> Prerequisites (<code>runpodctl</code>, a RunPod API key, opencode), the one-time setup, daily use, costs, and the prior-art table above.</li>
-</ol>
-</div>
-</div>
-<div id="outline-container-orgb08f6d5" class="outline-2">
-<h2 id="orgb08f6d5">Risks and open questions</h2>
-<div class="outline-text-2" id="text-orgb08f6d5">
-<ul class="org-ul">
-<li><b>Building qwengine on the pod is untested.</b> The example and ls-ads both avoid it: one uses a stock engine image, the other a prebuilt one. If the on-pod build is slow or fragile, the fallback is building an image with <code>podman</code> and publishing it, which means a public container image under the user's account.</li>
-<li><b>35 GB of system RAM is under qwengine's 64 GB recommendation.</b> ls-ads ran on this pod type, but only at a 32K context. If a large context fails, the fallback is an RTX PRO 6000 at $2.69/hour.</li>
-<li><b>Context size is unproven.</b> qwengine claims a full 256K fits on a 32 GB card; the one real deployment used 32K. opencode with necklace will want far more than 32K.</li>
-<li><b>RunPod's HTTP proxy with long streamed replies is unverified.</b> The example relies on it. If it cuts streams, the fallback is the SSH tunnel ls-ads uses.</li>
-<li><b>The server-side timer cannot be read back</b>, per the example's own docs. The reaper covers it only while the laptop is awake.</li>
-<li><b>qwengine moves fast</b> (pushed yesterday). The commit and model revision are pinned; updating is a deliberate edit.</li>
-<li><b>RTX 5090 stock varies by datacenter</b>, and the volume locks the choice in.</li>
-<li><b>The abliterated checkpoint's quality figures are the author's own.</b></li>
-<li><b>opencode's provider config format</b> is from memory and will be checked against its docs when step 6 is built.</li>
-<li><b>Needs from the user before the first real run:</b> install <code>runpodctl</code> and log in, pick a datacenter with RTX 5090 stock, and a go-ahead to spend. A Hugging Face token is optional; the model is public.</li>
+<li><b>Tunnel.</b> <code>systemd/oq-tunnel.service</code>, a user unit running <code>ssh -N -L</code> to the current pod, restarted if it drops.</li>
+<li><b>Reaper.</b> <code>bin/oq-reaper</code> with <code>systemd/oq-reaper.service</code> and <code>.timer</code>, every 10 minutes: terminates any pod that is past its window or sitting stopped, unless named <code>keep-*</code>.</li>
+<li><b>opencode wiring.</b> <code>oq opencode</code> adds one provider entry pointing at the local port. It merges into the existing config and changes nothing else.</li>
+<li><b>README.</b> The Prerequisites section, one-time setup, daily use, costs, and the prior-art table.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-orga8e9b66" class="outline-2">
-<h2 id="orga8e9b66">Verification</h2>
-<div class="outline-text-2" id="text-orga8e9b66">
+<div id="outline-container-orgf366fc1" class="outline-2">
+<h2 id="orgf366fc1">Risks and open questions</h2>
+<div class="outline-text-2" id="text-orgf366fc1">
+<ul class="org-ul">
+<li><b>A 5090 may not be there when wanted.</b> The volume pins one datacenter, and stock there can be zero at the hour the user sits down. The prerequisite survey reduces this; it cannot remove it. A volume type that is not tied to a datacenter exists in beta, and two sources disagree on whether the REST API can attach one; worth testing once the basics work.</li>
+<li><b>Building qwengine on the pod is untested.</b> The example and ls-ads both avoid it: one uses a stock engine image, the other a prebuilt one. If the on-pod build is slow or fragile, the fallback is building an image with <code>podman</code> and publishing it, which means a public container image under the user's account.</li>
+<li><b>35 GB of system RAM is under qwengine's 64 GB recommendation.</b> ls-ads ran on this pod type, but only at a 32K context. <code>minRamPerGpu</code> may find bigger hosts; if not, the fallback is the RTX PRO 6000.</li>
+<li><b>Context size is unproven.</b> qwengine claims a full 256K fits on a 32 GB card; the one real deployment used 32K. opencode with necklace will want far more than 32K.</li>
+<li><b><code>stopAt</code> stops, it does not terminate.</b> What a stopped pod on a network volume costs is not stated in the docs read. The reaper terminates stopped pods, but only while the laptop is awake.</li>
+<li><b>The REST create page was partly read through a summary</b>, so field names are confirmed against the live API with a dry-run request before anything depends on them.</li>
+<li><b>qwengine moves fast</b> (pushed 2026-12-20). The commit and model revision are pinned; updating is a deliberate edit.</li>
+<li><b>The abliterated checkpoint's quality figures are the author's own.</b></li>
+<li><b>opencode's provider config format</b> is from memory and will be checked against its docs when step 7 is built.</li>
+</ul>
+</div>
+</div>
+<div id="outline-container-org8927e43" class="outline-2">
+<h2 id="org8927e43">Verification</h2>
+<div class="outline-text-2" id="text-org8927e43">
 <ul class="org-ul">
 <li><code>oq up</code> with no <code>--yes</code> prints the pod request and creates nothing.</li>
-<li><code>oq up --yes</code> ends with the startup time, and <code>oq smoke</code> passes all three checks through the local proxy.</li>
+<li><code>oq up --yes</code> ends with the startup time, and <code>oq smoke</code> passes all three checks through the tunnel.</li>
 <li>A second <code>oq up --yes</code> after <code>oq down</code> reuses the cached build and model; compare the two startup times.</li>
 <li><code>oq status</code> shows the pod and its cost; after <code>oq down</code> the RunPod console shows no pod.</li>
 <li><code>OQ_REAPER_DRY_RUN=1 oq-reaper</code> logs what it would kill.</li>
-<li>With no pod running, a request to the local proxy returns 503 with a readable message.</li>
+<li><code>oq find</code> prints a row per datacenter, and <code>oq up</code> against a datacenter with no stock reports that plainly and creates nothing.</li>
+<li><code>oq doctor</code> fails with a clear message for each prerequisite when it is removed in turn.</li>
+<li>A reply that streams for longer than 100 seconds completes through the tunnel.</li>
 <li>opencode lists the model and completes one edit in a scratch repo.</li>
 </ul>
 </div>
 </div>
-<div id="outline-container-org2fe47f0" class="outline-2">
-<h2 id="org2fe47f0">Deferred</h2>
-<div class="outline-text-2" id="text-org2fe47f0">
+<div id="outline-container-orgd2ae8a9" class="outline-2">
+<h2 id="orgd2ae8a9">Deferred</h2>
+<div class="outline-text-2" id="text-orgd2ae8a9">
 <p>
 Parked on 2026-12-21 at the user's direction. None of this is being built now; it is kept so the reasoning is not lost.
 </p>
@@ -475,21 +585,21 @@ Parked on 2026-12-21 at the user's direction. None of this is being built now; i
 The sections below are the earlier plan, unchanged apart from being moved here.
 </p>
 </div>
-<div id="outline-container-org63d8068" class="outline-3">
-<h3 id="org63d8068">Earlier goal</h3>
-<div class="outline-text-3" id="text-org63d8068">
+<div id="outline-container-orgb2f8b84" class="outline-3">
+<h3 id="orgb2f8b84">Earlier goal</h3>
+<div class="outline-text-3" id="text-orgb2f8b84">
 <p>
 Get one interactive conversation answering as fast as possible from an uncensored open model that is smart enough for planning technology projects, on a GPU rented only while in use, and know what that costs per hour. The earlier answer assumed Qwen3.8 Flash-Next on one RTX PRO 6000. Research for this plan shows the <b>model</b> choice moves speed by 3-4x and the GPU choice barely moves it, so the plan is a model-agnostic launcher plus a short paid bake-off of three candidates, with the user judging which is smart enough.
 </p>
 </div>
 </div>
-<div id="outline-container-org3687a27" class="outline-3">
-<h3 id="org3687a27">Earlier findings</h3>
-<div class="outline-text-3" id="text-org3687a27">
+<div id="outline-container-orgf30ef3b" class="outline-3">
+<h3 id="orgf30ef3b">Earlier findings</h3>
+<div class="outline-text-3" id="text-orgf30ef3b">
 </div>
-<div id="outline-container-org79fef54" class="outline-4">
-<h4 id="org79fef54">What sets single-conversation speed</h4>
-<div class="outline-text-4" id="text-org79fef54">
+<div id="outline-container-org2a9d910" class="outline-4">
+<h4 id="org2a9d910">What sets single-conversation speed</h4>
+<div class="outline-text-4" id="text-org2a9d910">
 <p>
 tok/s = decode steps per second x tokens accepted per step.
 </p>
@@ -506,9 +616,9 @@ Consequence: pick the smallest Blackwell card that holds the whole model, then s
 </p>
 </div>
 </div>
-<div id="outline-container-org6d276b4" class="outline-4">
-<h4 id="org6d276b4">The workload is necklace, not chat</h4>
-<div class="outline-text-4" id="text-org6d276b4">
+<div id="outline-container-orga429864" class="outline-4">
+<h4 id="orga429864">The workload is necklace, not chat</h4>
+<div class="outline-text-4" id="text-orga429864">
 <p>
 The user's <a href="https://github.com/soniccyclone/necklace">necklace</a> skills make the model check itself against running code instead of reasoning from source. That changes what "fast" has to mean.
 </p>
@@ -524,9 +634,9 @@ The user's <a href="https://github.com/soniccyclone/necklace">necklace</a> skill
 </ul>
 </div>
 </div>
-<div id="outline-container-org19d4807" class="outline-4">
-<h4 id="org19d4807">Choosing the test ticket</h4>
-<div class="outline-text-4" id="text-org19d4807">
+<div id="outline-container-org1ce2cd0" class="outline-4">
+<h4 id="org1ce2cd0">Choosing the test ticket</h4>
+<div class="outline-text-4" id="text-org1ce2cd0">
 <p>
 The earlier draft used the fixture in the necklace repo. It is not good enough to decide the project on.
 </p>
@@ -711,9 +821,9 @@ Run only for candidates that score on chibicc, with a two-hour budget.
 </ul>
 </div>
 </div>
-<div id="outline-container-orga8da306" class="outline-4">
-<h4 id="orga8da306">Intelligence: no open model scores near Opus</h4>
-<div class="outline-text-4" id="text-orga8da306">
+<div id="outline-container-org39c9e01" class="outline-4">
+<h4 id="org39c9e01">Intelligence: no open model scores near Opus</h4>
+<div class="outline-text-4" id="text-org39c9e01">
 <p>
 Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch agent on 2026-12-17. Abliterated variants are not scored anywhere.
 </p>
@@ -825,9 +935,9 @@ Artificial Analysis Intelligence Index v5.0.2, read from their pages by a fetch 
 </ul>
 </div>
 </div>
-<div id="outline-container-org45be536" class="outline-4">
-<h4 id="org45be536">Speed: single request, by candidate</h4>
-<div class="outline-text-4" id="text-org45be536">
+<div id="outline-container-org1e2d2cc" class="outline-4">
+<h4 id="org1e2d2cc">Speed: single request, by candidate</h4>
+<div class="outline-text-4" id="text-org1e2d2cc">
 <p>
 All figures are single-request decode. Almost all are reported by the engine's own author and most use coding prompts, which run faster than conversation.
 </p>
@@ -924,9 +1034,9 @@ All figures are single-request decode. Almost all are reported by the engine's o
 </ul>
 </div>
 </div>
-<div id="outline-container-org9109272" class="outline-4">
-<h4 id="org9109272">Rental prices</h4>
-<div class="outline-text-4" id="text-org9109272">
+<div id="outline-container-org471dfcb" class="outline-4">
+<h4 id="org471dfcb">Rental prices</h4>
+<div class="outline-text-4" id="text-org471dfcb">
 <p>
 RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pricing</a> (marked updated 2026-12-11), billed per second, no spot tier.
 </p>
@@ -1012,9 +1122,9 @@ RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pric
 </ul>
 </div>
 </div>
-<div id="outline-container-orgad6db90" class="outline-4">
-<h4 id="orgad6db90">Prior art to copy</h4>
-<div class="outline-text-4" id="text-orgad6db90">
+<div id="outline-container-orgc638490" class="outline-4">
+<h4 id="orgc638490">Prior art to copy</h4>
+<div class="outline-text-4" id="text-orgc638490">
 <ul class="org-ul">
 <li><a href="https://github.com/nicremo/qwen38-runpod-stack">nicremo/qwen38-runpod-stack</a>: fixed local proxy, pod id in a state file, three-layer auto-shutdown, locally generated API key. Its services are macOS LaunchAgents; this machine is Fedora.</li>
 <li><a href="https://github.com/pt9912/runpod-qwen38-flash-next">pt9912/runpod-qwen38-flash-next</a>: RunPod REST API lifecycle with dry-run by default, network volume creation, startup time measurements.</li>
@@ -1024,24 +1134,24 @@ RunPod Secure Cloud, from <a href="https://www.runpod.io/pricing">runpod.io/pric
 </div>
 </div>
 </div>
-<div id="outline-container-orgdff0be2" class="outline-3">
-<h3 id="orgdff0be2">Aside: Kimi K3.1 Pro and Cerebras</h3>
-<div class="outline-text-3" id="text-orgdff0be2">
+<div id="outline-container-org7397f70" class="outline-3">
+<h3 id="org7397f70">Aside: Kimi K3.1 Pro and Cerebras</h3>
+<div class="outline-text-3" id="text-org7397f70">
 <p>
 Kimi K3.1 Pro is the smartest open-weight model (index 47 against Qwen4's 25). The question is whether a hosted copy can beat a self-hosted abliterated Qwen4 on speed without ever refusing.
 </p>
 </div>
-<div id="outline-container-orgae6d5d6" class="outline-4">
-<h4 id="orgae6d5d6">Can you actually get it on Cerebras?</h4>
-<div class="outline-text-4" id="text-orgae6d5d6">
+<div id="outline-container-org97af9e1" class="outline-4">
+<h4 id="org97af9e1">Can you actually get it on Cerebras?</h4>
+<div class="outline-text-4" id="text-org97af9e1">
 <p>
 Not as an individual. Cerebras's pay-as-you-go catalogue lists three models and no Kimi. Kimi K3.1 Pro appears only under Dedicated Inference, which is "available to enterprise customers" by contacting sales, with no price or speed published (<a href="https://inference-docs.cerebras.ai/dedicated/overview.md">Cerebras dedicated docs</a>, <a href="https://inference-docs.cerebras.ai/models/overview">shared catalogue</a>). The 937 tok/s figure comes from a single zero-star bounty repo.
 </p>
 </div>
 </div>
-<div id="outline-container-org2dc1f5b" class="outline-4">
-<h4 id="org2dc1f5b">Side by side</h4>
-<div class="outline-text-4" id="text-org2dc1f5b">
+<div id="outline-container-orge496042" class="outline-4">
+<h4 id="orge496042">Side by side</h4>
+<div class="outline-text-4" id="text-orge496042">
 <table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
 
 
@@ -1126,9 +1236,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </p>
 </div>
 </div>
-<div id="outline-container-orgff7e2c8" class="outline-4">
-<h4 id="orgff7e2c8">Reading it</h4>
-<div class="outline-text-4" id="text-orgff7e2c8">
+<div id="outline-container-org12313c9" class="outline-4">
+<h4 id="org12313c9">Reading it</h4>
+<div class="outline-text-4" id="text-org12313c9">
 <ul class="org-ul">
 <li><b>For embedded work, neither should refuse.</b> The risk only appears with security topics.</li>
 <li><b>On security topics the evidence for Kimi is mixed.</b> It refused nothing on two cyber evaluations, which were agentic defence and range tasks, but refuses almost every prompt on general harmful-request sets. Where an exploit-writing request lands between those is untested here. Artificial Analysis itself notes that a zero-refusal run does not guarantee production requests are accepted.</li>
@@ -1140,9 +1250,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </div>
 </div>
 </div>
-<div id="outline-container-org7b6d48e" class="outline-3">
-<h3 id="org7b6d48e">Earlier plan</h3>
-<div class="outline-text-3" id="text-org7b6d48e">
+<div id="outline-container-orga52e7d0" class="outline-3">
+<h3 id="orga52e7d0">Earlier plan</h3>
+<div class="outline-text-3" id="text-orga52e7d0">
 <ol class="org-ol">
 <li><b>Launcher skeleton.</b> <code>bin/oq</code> with <code>up &lt;profile&gt;</code>, <code>down</code>, <code>status</code>, <code>bench</code>; bash plus a stdlib-Python proxy, matching the prior art. Every command that spends money is a dry run unless given <code>--yes</code>.</li>
 <li><b>Profiles.</b> One file per candidate under <code>profiles/</code>, holding GPU type and count, container image, model repo and revision, engine flags, volume size, and expected hourly price:
@@ -1163,9 +1273,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </ol>
 </div>
 </div>
-<div id="outline-container-org75f02cd" class="outline-3">
-<h3 id="org75f02cd">Earlier risks and open questions</h3>
-<div class="outline-text-3" id="text-org75f02cd">
+<div id="outline-container-org60bcbaa" class="outline-3">
+<h3 id="org60bcbaa">Earlier risks and open questions</h3>
+<div class="outline-text-3" id="text-org60bcbaa">
 <ul class="org-ul">
 <li><b>Speed figures are mostly self-reported by engine authors on coding prompts.</b> Conversation speed for Qwen4 may be nearer 350-450 than 700+. The bake-off measures it.</li>
 <li><b>"Smart enough" is unproven for Qwen4-35B-A3B.</b> It scores 25 against Flash-Next's 28. If the user rejects it, the fast path is gone and the choice is Flash-Next at about 210-270 or DeepSeek at about 143.</li>
@@ -1186,9 +1296,9 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 </ul>
 </div>
 </div>
-<div id="outline-container-orgc88b089" class="outline-3">
-<h3 id="orgc88b089">Earlier verification</h3>
-<div class="outline-text-3" id="text-orgc88b089">
+<div id="outline-container-org95bb35c" class="outline-3">
+<h3 id="org95bb35c">Earlier verification</h3>
+<div class="outline-text-3" id="text-org95bb35c">
 <ul class="org-ul">
 <li><code>oq up &lt;profile&gt;</code> with no <code>--yes</code> prints the request and creates nothing.</li>
 <li><code>oq up &lt;profile&gt; --yes</code> ends with a reply from <code>curl 127.0.0.1:&lt;port&gt;/v1/chat/completions</code> and prints the startup time.</li>
@@ -1203,7 +1313,7 @@ Sources: qwengine README for the Qwen4 refusal and speed rows; <a href="https://
 <div id="postamble" class="status">
 <p class="date">Date: 2026-12-21</p>
 <p class="author">Author: Nathan Barlow</p>
-<p class="date">Created: 2026-12-21 Mon 13:29</p>
+<p class="date">Created: 2026-12-21 Mon 13:59</p>
 <p class="validation"><a href="https://validator.w3.org/check?uri=referer">Validate</a></p>
 </div>
 </body>
