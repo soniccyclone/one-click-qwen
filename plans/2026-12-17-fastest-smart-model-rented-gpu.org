@@ -193,9 +193,9 @@ orgPlanSequence('journey', {
 3. *Config and secrets.* =src/config.lisp=: =/data/config.sexp= plus files for the three secrets, all mode 600. Settings: datacenter, volume id, minimum host RAM (64), default window, default engine.
 4. *Engine profiles.* One directory each, nothing in them that mentions RunPod, so a local 5090 later runs the same files.
    - =engines/qwengine/=: =profile.sexp= (stock Ubuntu image, pinned qwengine commit, pinned model revision, context 262,144, =k8v8=, 4096-token prefill chunks), =install.sh= (build the engine and fetch the model, reusing either if present), =serve.sh=.
-   - =engines/strata/=: =profile.sexp= (pinned Strata image tag, pinned SC117 model revision, context 1,048,576, drafter on), =install.sh= (fetch the model if absent), =serve.sh=.
+   - =engines/strata/=: =profile.sexp= (Strata image =0.2.38-cuda13=, Strata's own abliterated build =GSQ-RCO-IQ3_XXS-abliterated=, context 1,048,576, int8 cache, drafter on), =install.sh= (points Strata's data directory at the volume), =serve.sh=. *This is not the Yushell recipe's UD-IQ4_XS file:* see "Built so far" below.
    - Profiles are read as data, never evaluated. Both serve the same port and API. A third engine later is a third directory.
-5. *Pod bootstrap.* =pod/bootstrap.sh=: refuses to start without the volume at =/workspace=, installs the tool's public key, starts =sshd= allowing only a forward to the API port, then runs the profile's =install.sh= and =serve.sh=. If the server fails it exits, and the no-restart policy keeps the pod from looping.
+5. *Pod bootstrap.* =pod/bootstrap.sh=: refuses to start without the volume at =/workspace=, installs the tool's public key, starts =sshd= allowing only a forward to the API port, then runs the profile's =install.sh= and =serve.sh=. It then watches three things and exits on any of them: the server died, the session window is over, or no tunnel has been connected for 30 minutes. The pod is created with "never restart, terminate on exit", so the script exiting is the pod deleting itself.
 6. *Session.* =src/session.lisp= and =src/ssh.lisp=: the =up= flow in the diagram. The tunnel is the =ssh= program run as a child process and restarted if it drops. Ctrl-C and container stop both terminate the pod and wait until RunPod confirms it is gone. =up= refuses to start if a pod of ours is already alive, and says what to do about it.
 7. *Commands.* =src/cli.lisp=. Anything that spends money prints the request and stops unless given =--yes=.
    - =oq init=: asks for the RunPod key, generates the SSH key pair and engine API key, runs =find=, takes the datacenter choice, creates the volume after confirmation.
@@ -204,7 +204,7 @@ orgPlanSequence('journey', {
    - =oq up [qwengine|strata] [hours]=: foreground session, default 2 hours.
    - =oq status=: our pods, which engine, age, cost so far, and any leftovers.
    - =oq logs=: bootstrap and server log from the pod.
-   - =oq down=: terminates the pod from a second terminal; the foreground =up= notices and exits.
+   - =oq down=: terminates the pod from a second terminal; the foreground =up= notices and exits. It takes no =--yes=: it only ever stops spending.
    - =oq smoke=: lists models, streams a completion, makes one tool call, prints tok/s.
    - =oq ctxtest=: the acceptance test under Verification. It opens its own short-lived tunnel, so it works from a second container.
    - =oq opencode [--write]=: prints the provider entry with both models and their context windows (262,144 and 1,048,576); with =--write= it merges it into the opencode config and changes nothing else. It does not touch =AGENTS.md=.
@@ -215,6 +215,24 @@ orgPlanSequence('journey', {
 11. *README.* As drafted below, with the measured results filled in. Replacing the placeholder also removes what only the placeholder needs: =site/org/assets/under-construction.gif=, the banner styles in =site/theme/bigblow.setup=, and the image-path rewriting in =site/build.sh= (the =readme.inc= step, its =.gitignore= and =Makefile= entries, and the "under construction" check). =site/org/index.org= goes back to including =README.org= directly.
 
 Development is done at the SBCL REPL on this machine; the container is only how it ships.
+
+** Built so far (2026-12-22)
+Everything in steps 1 to 10 exists on =master=. Nothing has been rented and no image has been published.
+
+*Checked without a pod:*
+- 78 unit checks pass, in the image build and natively.
+- =tests/rehearsal.sh= runs a whole session against a stand-in RunPod API, a local =sshd= as the pod and a stand-in model server: dry run makes no API calls; =oq up --yes= reaches "Ready"; the tunnel carries a request; =oq smoke= passes; stopping terminates the pod and confirms it is gone. It passes with the native binary and through the container image, and runs in CI on every push.
+- =pod/bootstrap.sh= run in a stock Ubuntu container with a stub engine: =sshd= comes up, the key cannot get a shell, and the deadline ends the container.
+- =oq ctxtest= finds 3 of 3 planted facts against the stand-in server.
+
+*Not checked, needs a real pod:* both engines' install and serve scripts; RunPod accepting the entrypoint override and terminating on exit; whether 5090 hosts with 64 GB RAM exist; opencode accepting the generated config (not installed here). The saved API responses in =tests/fixtures/= are written from RunPod's published schema, not recorded.
+
+*Changed from the steps above while building:*
+- The pod ends itself (step 5). This replaced the weaker stop-time-only safety net.
+- The pod's SSH host key and logs are fetched through RunPod's exec API, so the first SSH connection is already pinned.
+- =oq find= also shows which datacenters support network volumes and their price per GB; the catalog has both.
+- Strata uses its built-in abliterated build, not the Yushell file. Listed under Risks; the user's call.
+
 
 * Draft README
 This is the README the finished repo will ship, written first so the design can be reviewed as a user would meet it. It will be =README.org= at the repo root. Every command in it is something the plan has to build; nothing here exists yet. Where it says "measured", the number is filled in from =oq ctxtest= and =oq smoke= on a real pod; until then the README carries the published figures, labelled as such.
@@ -317,7 +335,7 @@ From another terminal:
 #+begin_src sh
 oq status              # which engine, how long it has run, cost so far
 oq logs                # what the pod is doing
-oq down --yes          # same as Ctrl-C in the first terminal
+oq down                # same as Ctrl-C in the first terminal
 #+end_src
 
 The first =oq up= for each engine downloads its model (about 47 GB for qwengine, about 32 GB for strata) and, for qwengine, builds the engine. Later starts reuse what is on the volume.
@@ -371,7 +389,7 @@ In a container volume named =oq-data= on your machine: the RunPod API key, the S
 
 - Every pod is created with a stop time (2 hours unless you say otherwise), so a pod cannot run forever even if your machine dies.
 - If =oq up= is killed rather than stopped, or your laptop sleeps, the pod keeps running until that stop time. A stopped pod is not a terminated one.
-- =oq status= always lists leftovers, and =oq up= refuses to start a second pod while one exists. =oq down --yes= removes them.
+- =oq status= always lists leftovers, and =oq up= refuses to start a second pod while one exists. =oq down= removes them.
 - Restarts are off, so a crashed engine does not loop and bill.
 
 *When there is no 5090*
@@ -433,15 +451,15 @@ Apache-2.0.
 - *A 5090 may not be there when wanted.* The volume pins one datacenter, and stock there can be zero at the hour the user sits down. Watching stock first reduces this; it cannot remove it.
 - *5090 hosts with 64 GB of RAM may be scarce or cost more on RunPod.* Unknown until =oq find= runs with a key. If there are none, qwengine can still be tried on the 35 GB pod; Strata at 1M cannot (it measured 43.7 GiB), and would drop to a smaller window or wait for another provider.
 - *Neither window has been measured on a rented pod, so each is tested first.* qwengine documents 256K but publishes no run at that size; Strata's 1M was measured on a laptop. If =oq ctxtest= fails for an engine, the fallbacks are a smaller setting for that engine (prefill chunk for qwengine, a 524,288 window for Strata), then the largest window that passes at 200K or above. A bigger GPU is never a fallback.
-- *The safety net is thinner than a background timer.* With the container as the session, nothing on the user's machine cleans up after a hard kill or a sleeping laptop; only the pod's own stop time does, and that stops rather than terminates. What a stopped pod on a network volume costs is not stated in the docs read. =oq status= and =oq up= surface leftovers, but only when run.
+- *The safety net now lives on the pod, and is untested on RunPod.* After a hard kill or a sleeping laptop, nothing on the user's machine cleans up. The pod does it itself: its bootstrap exits at the deadline or after 30 minutes with no tunnel, and the pod was created to terminate when its main process exits. RunPod's own stop time is set 10 minutes later as a second line. This worked in a local container; whether RunPod honours "terminate on exit" as documented is checked on the first real pod.
 - *Lisp library choices are from memory.* =clingon=, =dexador=, =jzon= and =fiveam= are the ones I expect to use; streamed replies through =dexador= and a clean Ctrl-C handler in a container are the two things to prove in the first hour.
 - *The image package has to be made public once, after the first push,* or nobody else can pull it. The repo is already public. Nothing secret goes in either: keys live only in the user's data volume.
 - *ARM builds may be slow or awkward on GitHub's runners.* If so, ship x86-64 first and add ARM after.
-- *Building qwengine on the pod is untested.* The example and ls-ads both avoid it. If it is slow or fragile, the fallback is a second published image with qwengine prebuilt, now that the repo publishes images anyway.
-- *Running a bootstrap inside Strata's image is untested.* Whether it has =sshd= and what its entrypoint is get checked first; the fallback is the stock image plus Strata's source install.
+- *Building qwengine on the pod is untested, and its installer asks yes/no questions,* which may stall without a terminal. The example and ls-ads both avoid it. If it is slow or fragile, the fallback is a second published image with qwengine prebuilt, now that the repo publishes images anyway.
+- *Running a bootstrap inside Strata's image is untested.* The image tag exists and its entrypoint is known (=/opt/strata/entrypoint.sh run=, data in =/data=); the bootstrap installs =sshd= itself. Whether RunPod accepts the entrypoint override is checked on the first real pod. The fallback is the stock image plus Strata's source install.
 - *Strata is about half the speed of qwengine's claims on short turns, and slows as the window fills* (430 tok/s short, 153 at 1M deep). That is the trade the two options exist to let the user judge.
 - *The two options use different abliterated builds,* so a difference in answers may be the model file, not the engine.
-- *The Yushell recipe's licence is unknown.* Its settings can be reused; its files are not copied unless the licence allows.
+- *The Strata option does not use the recipe that was measured.* Yushell's numbers (430 tok/s short, 153 at 1M) are for a UD-IQ4_XS file with a custom-built table. The tool uses Strata's built-in abliterated build, a smaller IQ3_XXS file (15.5 GB), because it is one setting instead of a custom build step. It should be at least as fast and fit more easily, and may be less smart. Strata's own docs give 110 tok/s at 1M for its built-in setup. The Yushell recipe is Apache-2.0, so switching to it later is allowed.
 - *The REST create page was partly read through a summary*, so field names are confirmed against the live API with a dry-run request before anything depends on them.
 - *Both engines move fast* (qwengine pushed 2026-12-20, Strata released 2026-12-21). Commits, image tags and model revisions are pinned; updating is a deliberate edit.
 - *Both abliterated checkpoints' quality figures are their authors' own.*
@@ -465,7 +483,7 @@ Without spending anything:
 On a rented pod:
 - On a machine with only =podman=, the README's Install and First run sections work as written, start to finish.
 - =oq up --yes= ends with the startup time, and =oq smoke= passes all three checks.
-- Ctrl-C on =oq up= leaves no pod in the RunPod console. So does =oq down --yes= from a second terminal.
+- Ctrl-C on =oq up= leaves no pod in the RunPod console. So does =oq down= from a second terminal.
 - Killing the container outright leaves a pod that =oq status= reports and =oq up= refuses to duplicate.
 - A second =oq up --yes= reuses the cached build and model; compare the two startup times.
 - Starting =strata= after =qwengine= ends with a healthy server on the same local URL, and the first model is still cached.
