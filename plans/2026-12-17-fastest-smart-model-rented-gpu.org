@@ -110,7 +110,7 @@ No longer needed: registering an SSH key in the RunPod console. The tool generat
 ** For building it (this machine)
 - Present: SBCL 2.6.11, a Quicklisp install in =~/quicklisp=, =podman=, =gh=.
 - To install: =opencode=.
-- *Publishing the image so others can pull it means making it public,* and the repo is private today. That switch is the user's to make, at the end, not something the build does.
+- *The repo is public* as of 2026-12-22. The first published image is a package under it; GitHub creates packages private, so making that package public is one more step when the first image is pushed.
 
 * Launch flow
 #+INCLUDE: "~/.claude/skills/org-plan/diagrams/sequence.html" export html
@@ -177,7 +177,7 @@ orgPlanSequence('journey', {
 - *All local state lives in one named volume* (=oq-data=): RunPod key, SSH key pair, engine API key, config, current pod id, stock log.
 - *What stays shell:* the three small scripts that run on the rented pod (=bootstrap.sh=, and each engine's =install.sh= and =serve.sh=). They run inside other people's images, where there is no Lisp. They are baked into our image and sent to the pod at create time.
 - *Still true from before:* RunPod's REST API, not =runpodctl=; an SSH tunnel, not RunPod's HTTP proxy with its 100-second limit.
-- *The name =oq= is provisional.* An unrelated tool of that name exists; renaming is one line.
+- *The command is named =oq=,* approved by the user on 2026-12-22. An unrelated tool of that name exists, which only matters to someone who installs both.
 
 ** Steps
 1. *Project skeleton.* =one-click-qwen.asd=, =src/=, =tests/=. Libraries, to be confirmed when the first build runs: =clingon= (command line), =dexador= (HTTP, including streamed replies), =jzon= (JSON), =fiveam= (tests). Dependencies pinned to one dated Quicklisp release so every build is the same.
@@ -203,7 +203,7 @@ orgPlanSequence('journey', {
    - =oq wrapper=: prints the small shell wrapper described next.
 8. *Wrapper.* A dozen lines of shell, printed by the image itself, that picks =podman= or =docker= and runs the image with the data volume, the port on =127.0.0.1= for =up=, and the opencode config directory mounted only for =opencode --write=. It exists so nobody types a long container command. Everything it does is also shown in the README for people who prefer not to use it.
 9. *Image.* =Containerfile=, two stages: build the binary with SBCL, then copy it into a slim runtime with =openssh-client= and TLS certificates. Runs as a non-root user.
-10. *Publishing.* =.github/workflows/=: tests on every push; on a version tag, build for x86-64 and ARM (so Macs work), push =:<version>= and =:latest= to GHCR. The package and repo are made public by the user when ready.
+10. *Publishing.* =.github/workflows/=: tests on every push; on a version tag, build for x86-64 and ARM (so Macs work), push =:<version>= and =:latest= to GHCR. The repo is already public; the image package is made public after the first push.
 11. *README.* As drafted below, with the measured results filled in.
 
 Development is done at the SBCL REPL on this machine; the container is only how it ships.
@@ -412,7 +412,7 @@ Apache-2.0.
 - *Neither window has been measured on a rented pod, so each is tested first.* qwengine documents 256K but publishes no run at that size; Strata's 1M was measured on a laptop. If =oq ctxtest= fails for an engine, the fallbacks are a smaller setting for that engine (prefill chunk for qwengine, a 524,288 window for Strata), then the largest window that passes at 200K or above. A bigger GPU is never a fallback.
 - *The safety net is thinner than a background timer.* With the container as the session, nothing on the user's machine cleans up after a hard kill or a sleeping laptop; only the pod's own stop time does, and that stops rather than terminates. What a stopped pod on a network volume costs is not stated in the docs read. =oq status= and =oq up= surface leftovers, but only when run.
 - *Lisp library choices are from memory.* =clingon=, =dexador=, =jzon= and =fiveam= are the ones I expect to use; streamed replies through =dexador= and a clean Ctrl-C handler in a container are the two things to prove in the first hour.
-- *The image has to be public for others to use it,* which also means the repo's contents are effectively public. Nothing secret is in either, by design, but the switch is the user's.
+- *The image package has to be made public once, after the first push,* or nobody else can pull it. The repo is already public. Nothing secret goes in either: keys live only in the user's data volume.
 - *ARM builds may be slow or awkward on GitHub's runners.* If so, ship x86-64 first and add ARM after.
 - *Building qwengine on the pod is untested.* The example and ls-ads both avoid it. If it is slow or fragile, the fallback is a second published image with qwengine prebuilt, now that the repo publishes images anyway.
 - *Running a bootstrap inside Strata's image is untested.* Whether it has =sshd= and what its entrypoint is get checked first; the fallback is the stock image plus Strata's source install.
