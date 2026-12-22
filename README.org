@@ -1,0 +1,11 @@
+#+TITLE: one-click-qwen
+
+#+begin_center
+*🚧 Under Construction 🚧*
+#+end_center
+
+One command to rent an RTX 5090, put an abliterated Qwen4-35B-A3B on it, and point a coding agent at it. Another to give the GPU back.
+
+Nothing is built yet. The design is being worked out in the open: see the Plans tab on [[https://soniccyclone.github.io/one-click-qwen/][the project site]], or the =plans/= directory in this repo.
+
+Licence: Apache-2.0.

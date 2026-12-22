@@ -1,0 +1,20 @@
+#+OPTIONS: toc:nil num:nil ^:nil author:nil date:nil
+#+SETUPFILE: ../theme/bigblow.setup
+# The front page has two short tabs; the theme's floating "In this section" box only covers the title.
+#+HTML_HEAD: <style>#minitoc{display:none}</style>
+
+# Each top-level heading is a tab. The first is the repo's README.org, pulled in
+# as is, so the front page and the README can never disagree.
+* Home
+:PROPERTIES:
+:CUSTOM_ID: home
+:END:
+#+INCLUDE: "../../README.org" :minlevel 2
+
+* Plans
+:PROPERTIES:
+:CUSTOM_ID: plans
+:END:
+Every plan this project has gone through, newest first. Each one is an org document in the repo's =plans/= directory.
+
+#+INCLUDE: "../gen/plans-list.org"

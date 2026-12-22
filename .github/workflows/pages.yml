@@ -1,0 +1,52 @@
+name: Publish site
+
+on:
+  push:
+    branches: [master]
+    paths: ['site/**', 'plans/**', 'README.org', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: purcell/setup-emacs@master
+        with:
+          version: 30.1
+
+      # Not bundled with Emacs. Without it code blocks lose their highlighting,
+      # and site/build.el refuses to run.
+      - name: Install htmlize
+        run: |
+          emacs --batch --eval "(progn
+            (require 'package)
+            (add-to-list 'package-archives '(\"melpa\" . \"https://melpa.org/packages/\") t)
+            (package-initialize)
+            (package-refresh-contents)
+            (package-install 'htmlize))"
+
+      - name: Build
+        run: sh site/build.sh
+
+      # Pages is enabled once by a repo admin; the default token cannot do it.
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./site/www
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -177,6 +177,7 @@ orgPlanSequence('journey', {
 - *All local state lives in one named volume* (=oq-data=): RunPod key, SSH key pair, engine API key, config, current pod id, stock log.
 - *What stays shell:* the three small scripts that run on the rented pod (=bootstrap.sh=, and each engine's =install.sh= and =serve.sh=). They run inside other people's images, where there is no Lisp. They are baked into our image and sent to the pod at create time.
 - *Still true from before:* RunPod's REST API, not =runpodctl=; an SSH tunnel, not RunPod's HTTP proxy with its 100-second limit.
+- *Org files wherever a Markdown file would otherwise go:* =README.org=, plans, any other docs. The repo's GitHub Pages site is built from them with org-publish (=site/=): the front page is =README.org= itself, and a Plans tab lists every file in =plans/=.
 - *The command is named =oq=,* approved by the user on 2026-12-22. An unrelated tool of that name exists, which only matters to someone who installs both.
 
 ** Steps
@@ -209,7 +210,7 @@ orgPlanSequence('journey', {
 Development is done at the SBCL REPL on this machine; the container is only how it ships.
 
 * Draft README
-This is the README the finished repo will ship, written first so the design can be reviewed as a user would meet it. It will be =README.md= at the repo root. Every command in it is something the plan has to build; nothing here exists yet. Where it says "measured", the number is filled in from =oq ctxtest= and =oq smoke= on a real pod; until then the README carries the published figures, labelled as such.
+This is the README the finished repo will ship, written first so the design can be reviewed as a user would meet it. It will be =README.org= at the repo root. Every command in it is something the plan has to build; nothing here exists yet. Where it says "measured", the number is filled in from =oq ctxtest= and =oq smoke= on a real pod; until then the README carries the published figures, labelled as such.
 
 #+begin_quote
 *one-click-qwen*
