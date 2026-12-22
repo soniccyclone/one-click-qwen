@@ -138,7 +138,7 @@ on 127.0.0.1 only), localhost otherwise."
          (multiple-value-bind (host ssh-port) (wait-for-ssh pod-id)
            (let ((strict (trust-pod-host-key pod-id host ssh-port)))
              (flet ((open-tunnel ()
-                      (setf tunnel (start-tunnel host ssh-port port port
+                      (setf tunnel (start-tunnel host ssh-port port (engine-port)
                                                  :bind (bind-address) :strict strict))))
                (open-tunnel)
                (wait-for-engine pod-id port api-key (lambda () tunnel) #'open-tunnel)

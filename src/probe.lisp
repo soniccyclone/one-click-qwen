@@ -91,7 +91,7 @@ testing against any OpenAI-compatible server), else a short-lived tunnel to the 
               (unless host (fail "Pod ~a is not reachable yet (~a)." pod-id (jget pod "status")))
               (unwind-protect
                    (progn
-                     (setf tunnel (start-tunnel host ssh-port port (getf (load-config) :local-port)
+                     (setf tunnel (start-tunnel host ssh-port port (engine-port)
                                                 :strict (and (probe-file (known-hosts-path)) t)))
                      (wait-until "the model server" 60 2
                                  (lambda () (engine-ready-p port api-key)))

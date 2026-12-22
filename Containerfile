@@ -7,7 +7,7 @@
 
 FROM docker.io/library/debian:trixie-slim AS build
 RUN apt-get update \
- && apt-get install -y --no-install-recommends sbcl curl ca-certificates libssl-dev make \
+ && apt-get install -y --no-install-recommends sbcl curl ca-certificates libssl-dev make openssh-client \
  && rm -rf /var/lib/apt/lists/*
 # Dependencies come from one dated Quicklisp release, so every build resolves the same versions.
 ARG QUICKLISP_DIST=2026-01-01

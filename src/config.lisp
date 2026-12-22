@@ -34,6 +34,9 @@
     :volume-id nil)
   "Settings and their defaults. config.sexp in the data directory overrides them.")
 
+;; The port the model server listens on inside the pod. The local port can differ.
+(defun engine-port () (parse-integer (getenv "OQ_ENGINE_PORT" "8004")))
+
 (defun read-sexp-file (path)
   "Read one form from PATH as data. Nothing in the file is evaluated."
   (with-open-file (in path)

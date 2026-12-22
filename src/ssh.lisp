@@ -35,7 +35,8 @@
         "-o" (format nil "StrictHostKeyChecking=~a" (if strict "yes" "no"))
         "-o" "LogLevel=ERROR"
         "-L" (format nil "~a:~a:127.0.0.1:~a" bind local-port remote-port)
-        (format nil "root@~a" host)))
+        ;; root on a real pod; OQ_SSH_USER exists so the flow can be rehearsed against a local sshd.
+        (format nil "~a@~a" (getenv "OQ_SSH_USER" "root") host)))
 
 (defun start-tunnel (host port local-port remote-port &key (bind "127.0.0.1") strict)
   (uiop:launch-program (tunnel-command host port local-port remote-port :bind bind :strict strict)

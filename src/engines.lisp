@@ -65,7 +65,7 @@ terminateOnExit removes it); stopAt, ten minutes later, is a second line of defe
          "cmd" (vector *pod-command*)
          "env" (pod-env profile :api-key api-key :public-key public-key :deadline deadline
                                 :idle-minutes (getf config :idle-minutes)
-                                :port (getf config :local-port))
+                                :port (engine-port))
          "stopAt" (rfc3339 (+ deadline 600))
          "restarts" (obj "policy" "NEVER" "terminateOnExit" t))))
 
