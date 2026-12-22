@@ -79,6 +79,18 @@ From RunPod's own docs, fetched 2026-12-21 by a fetch agent, unless marked.
 - *Network volumes.* Secure Cloud only, mounted at =/workspace=, size can grow but not shrink, and the pod has to be created in the volume's datacenter. Price is $0.09/GB/month on two docs pages and $0.07 on a third; 100 GB is $7-9/month. It holds both engines' models: about 47 GB for qwengine's and about 32 GB plus a drafter for Strata's.
 - *Account rules.* Deposits start at $10. A pod needs at least one hour of credit for its configuration. The default spend cap is $80/hour. At a zero balance a pod with a network volume is stopped. Credits are non-refundable.
 
+** opencode: where a persona can live
+Read from opencode's docs on 2026-12-22 ([[https://opencode.ai/docs/agents/][agents]], [[https://opencode.ai/docs/rules/][instructions]], [[https://opencode.ai/docs/models/][models]]).
+- *=AGENTS.md= is opencode's =CLAUDE.md=,* and it is the wrong place: it applies to every model used in that project, not just ours.
+- *A model's settings cannot carry a system prompt.* Per-model config holds connection settings, headers, extra request fields and limits, nothing that adds text to the conversation.
+- *An agent can.* An agent is a named profile with a system prompt and a preferred model, defined in the config under =agents= with =system=, =model= and =mode=. This is the closest opencode gets to tying a persona to one model.
+- *Two catches.*
+  - An agent's =system= text replaces opencode's built-in base prompt for that agent, so ours has to carry the persona and the working instructions a coding agent needs. Project instructions are still added after it.
+  - The binding is a preference, not a lock: "Selecting a primary agent by ID does not change that model." Picking the =oq= agent while another model is selected would give that model the persona.
+- *Confirmed along the way:* config keys are =providers= and =agents=, a model's =limit.context= declares its window (200,000 is assumed otherwise), and ={file:path}= can pull an API key from a file.
+- *The stricter alternative, not planned:* put the persona into the chat template the engine serves, so every client gets it and no other model can. Whether qwengine and Strata accept a custom template is unchecked.
+
+
 ** This machine
 - Present: SBCL 2.6.11 with Quicklisp, =podman=, =gh=, =curl=, =ssh=.
 - Missing: =docker=, =opencode=, =bd=.
@@ -178,6 +190,7 @@ orgPlanSequence('journey', {
 - *What stays shell:* the three small scripts that run on the rented pod (=bootstrap.sh=, and each engine's =install.sh= and =serve.sh=). They run inside other people's images, where there is no Lisp. They are baked into our image and sent to the pod at create time.
 - *Still true from before:* RunPod's REST API, not =runpodctl=; an SSH tunnel, not RunPod's HTTP proxy with its 100-second limit.
 - *Org files wherever a Markdown file would otherwise go:* =README.org=, plans, any other docs. The repo's GitHub Pages site is built from them with org-publish (=site/=): the front page is =README.org= itself, and a Plans tab lists every file in =plans/=.
+- *A persona, applied only when talking to our model.* The user found the stock model writes much better prose when told: "Consider yourself a 90s unix hacker part of the gplv2 movement." The tool ships that as an opencode agent named =oq=, described under Findings.
 - *The command is named =oq=,* approved by the user on 2026-12-22. An unrelated tool of that name exists, which only matters to someone who installs both.
 
 ** Steps
@@ -200,7 +213,10 @@ orgPlanSequence('journey', {
    - =oq down=: terminates the pod from a second terminal; the foreground =up= notices and exits.
    - =oq smoke=: lists models, streams a completion, makes one tool call, prints tok/s.
    - =oq ctxtest=: the acceptance test under Verification. It opens its own short-lived tunnel, so it works from a second container.
-   - =oq opencode [--write]=: prints the provider entry with both models and their context windows (262,144 and 1,048,576); with =--write= it merges it into the opencode config and changes nothing else.
+   - =oq opencode [--write]=: prints the opencode config for this tool; with =--write= it merges it into the existing config and changes nothing else. It adds:
+     - one provider, =oq=, at the local port, with two models declaring context windows of 262,144 and 1,048,576;
+     - one agent, =oq=, whose system prompt is =persona.txt= from this repo: the persona line first, then short working instructions, since it replaces opencode's own base prompt. Its preferred model is the default engine's.
+     - It does not touch =AGENTS.md= or the default agent, so other models are unaffected.
    - =oq wrapper=: prints the small shell wrapper described next.
 8. *Wrapper.* A dozen lines of shell, printed by the image itself, that picks =podman= or =docker= and runs the image with the data volume, the port on =127.0.0.1= for =up=, and the opencode config directory mounted only for =opencode --write=. It exists so nobody types a long container command. Everything it does is also shown in the README for people who prefer not to use it.
 9. *Image.* =Containerfile=, two stages: build the binary with SBCL, then copy it into a slim runtime with =openssh-client= and TLS certificates. Runs as a non-root user.
@@ -292,7 +308,7 @@ oq find --log      # run it at the hours you work; it keeps a log
 Then connect opencode:
 
 #+begin_src sh
-oq opencode --write    # adds one provider and two models; touches nothing else
+oq opencode --write    # adds one provider, two models and one agent; touches nothing else
 #+end_src
 
 *Daily use*
@@ -315,7 +331,9 @@ oq down --yes          # same as Ctrl-C in the first terminal
 
 The first =oq up= for each engine downloads its model (about 47 GB for qwengine, about 32 GB for strata) and, for qwengine, builds the engine. Later starts reuse what is on the volume.
 
-In opencode, pick the model that matches the running engine: =oq/qwen4-qwengine-256k= or =oq/qwen4-strata-1m=. =oq up= prints which.
+In opencode, pick the =oq= agent and the model that matches the running engine: =oq/qwen4-qwengine-256k= or =oq/qwen4-strata-1m=. =oq up= prints which.
+
+The =oq= agent gives the model its persona: "Consider yourself a 90s unix hacker part of the gplv2 movement." This model writes noticeably better with it. The persona belongs to the agent, not to your project, so your other models never see it. To change or drop it, edit the agent's =system= text in your opencode config.
 
 To switch engines, end the session and start the other: Ctrl-C, then =oq up strata --yes=. Both models stay on the volume.
 
@@ -326,7 +344,7 @@ To switch engines, end the session and start the other: Ctrl-C, then =oq up stra
 | =oq init= | first-run setup: key, datacenter, volume | the volume, after you confirm |
 | =oq doctor= | checks every prerequisite | no |
 | =oq find [--log]= | shows where a 5090 with 64 GB RAM can be rented now | no |
-| =oq opencode [--write]= | prints, or writes, the opencode provider entry | no |
+| =oq opencode [--write]= | prints, or writes, the opencode provider, models and =oq= agent | no |
 | =oq up [engine] [hours]= | rents the pod, starts the engine, holds the tunnel | yes, hourly |
 | =oq status= | pods, engine, age, cost so far | no |
 | =oq logs= | startup and server logs from the pod | no |
@@ -400,6 +418,7 @@ tests/
 engines/qwengine/       profile.sexp, install.sh, serve.sh
 engines/strata/         profile.sexp, install.sh, serve.sh
 pod/bootstrap.sh        runs on the pod
+persona.txt             system prompt for the oq agent in opencode
 Containerfile
 .github/workflows/      tests, and image publishing on a version tag
 plans/                  the design history
@@ -430,7 +449,9 @@ Apache-2.0.
 - *The REST create page was partly read through a summary*, so field names are confirmed against the live API with a dry-run request before anything depends on them.
 - *Both engines move fast* (qwengine pushed 2026-12-20, Strata released 2026-12-21). Commits, image tags and model revisions are pinned; updating is a deliberate edit.
 - *Both abliterated checkpoints' quality figures are their authors' own.*
-- *opencode's provider config format* is from memory and will be checked against its docs when that command is built.
+- *The persona was judged on the stock model in a hosted chat,* not on the abliterated builds and not while using tools. It may read differently there, and a strong persona can make tool calls less reliable. Verification compares with and without it.
+- *The persona agent replaces opencode's base prompt,* so the quality of our own working instructions in =persona.txt= matters. Start from opencode's base prompt for unknown models, if its licence allows, rather than writing one from nothing.
+- *opencode's config was read from its docs, not tried.* The exact shape is confirmed when that command is built; opencode is not installed here yet.
 
 * Verification
 *The gate, run before anything else is polished:* =oq ctxtest= on a rented 5090, once per engine.
@@ -455,7 +476,9 @@ On a rented pod:
 - Starting =strata= after =qwengine= ends with a healthy server on the same local URL, and the first model is still cached.
 - =oq up= against a datacenter with no stock reports that plainly and creates nothing.
 - A reply that streams for longer than 100 seconds completes through the tunnel.
-- opencode lists both models and completes one edit in a scratch repo with each engine.
+- opencode lists both models and the =oq= agent, and completes one edit in a scratch repo with each engine.
+- The same small task run with the =oq= agent and with the plain =build= agent: both complete their tool calls, and the user judges the prose.
+- With another model selected and the default agent, the persona does not appear.
 
 * Deferred
 Parked on 2026-12-21 at the user's direction. None of this is being built now; it is kept so the reasoning is not lost.
