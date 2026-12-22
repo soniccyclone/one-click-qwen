@@ -205,12 +205,19 @@ orgPlanSequence('journey', {
 8. *Wrapper.* A dozen lines of shell, printed by the image itself, that picks =podman= or =docker= and runs the image with the data volume, the port on =127.0.0.1= for =up=, and the opencode config directory mounted only for =opencode --write=. It exists so nobody types a long container command. Everything it does is also shown in the README for people who prefer not to use it.
 9. *Image.* =Containerfile=, two stages: build the binary with SBCL, then copy it into a slim runtime with =openssh-client= and TLS certificates. Runs as a non-root user.
 10. *Publishing.* =.github/workflows/=: tests on every push; on a version tag, build for x86-64 and ARM (so Macs work), push =:<version>= and =:latest= to GHCR. The repo is already public; the image package is made public after the first push.
-11. *README.* As drafted below, with the measured results filled in.
+11. *README.* As drafted below, with the measured results filled in. Replacing the placeholder also removes what only the placeholder needs: =site/org/assets/under-construction.gif=, the banner styles in =site/theme/bigblow.setup=, and the image-path rewriting in =site/build.sh= (the =readme.inc= step, its =.gitignore= and =Makefile= entries, and the "under construction" check). =site/org/index.org= goes back to including =README.org= directly.
 
 Development is done at the SBCL REPL on this machine; the container is only how it ships.
 
 * Draft README
 This is the README the finished repo will ship, written first so the design can be reviewed as a user would meet it. It will be =README.org= at the repo root. Every command in it is something the plan has to build; nothing here exists yet. Where it says "measured", the number is filled in from =oq ctxtest= and =oq smoke= on a real pod; until then the README carries the published figures, labelled as such.
+
+*When this replaces the placeholder README, delete the under-construction leftovers in the same change* so nothing is orphaned:
+- =site/org/assets/under-construction.gif=, and its credit comment in =site/org/index.org=.
+- The banner styles (=#text-home>.org-center...= and =uc-blink=) in =site/theme/bigblow.setup=.
+- In =site/build.sh=: the =sed= step that writes =org/readme.inc=, the "under construction" check, and the header line describing =readme.inc=. If the real README has no images, the front-page image check and the =assets= publisher in =site/build.el= go too.
+- The =readme.inc= entries in =.gitignore= and the =Makefile=.
+- =site/org/index.org= includes =../../README.org= directly again.
 
 #+begin_quote
 *one-click-qwen*

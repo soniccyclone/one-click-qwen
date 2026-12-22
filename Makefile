@@ -10,6 +10,6 @@ open: site
 	xdg-open site/www/index.html
 
 clean:
-	rm -rf site/www site/gen site/org/plans
+	rm -rf site/www site/gen site/org/plans site/org/readme.inc
 
 .PHONY: help site open clean

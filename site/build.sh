@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build the GitHub Pages site into site/www. Fails loudly rather than publishing a partial site.
-#   org/index.org          hand-written: a Home tab that includes ../README.org, and a Plans tab
+#   org/index.org          hand-written: a Home tab that includes the README, and a Plans tab
+#   org/readme.inc         generated: ../README.org with its image paths made relative to the site
 #   gen/plans-list.org     generated: one link per plans/*.org, newest first
 #   org/plans/<name>.org   generated: each plan, with its theme and diagram paths pointed at this repo
 # Adding a plan to plans/ is all it takes to get it on the site.
@@ -11,6 +12,11 @@ ROOT=$(cd .. && pwd)
 
 rm -rf gen www org/plans
 mkdir -p gen org/plans
+
+# The README is included as is. Only its image paths change: in the repo they are
+# relative to the repo root, on the site to site/org. Not named .org, so it is not
+# published as a page of its own.
+sed 's|\[\[file:site/org/|[[file:|g' "$ROOT/README.org" > org/readme.inc
 
 esc() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
 
@@ -47,5 +53,8 @@ if grep -iE '^(Error|Debugger entered|Symbol.s function definition is void)' gen
   echo "build: emacs reported an error above" >&2; exit 1
 fi
 test -f www/index.html || { echo "build: no index.html produced" >&2; exit 1; }
-grep -q 'Under Construction' www/index.html || { echo "build: README.org did not make it into the front page" >&2; exit 1; }
+grep -qi 'under construction' www/index.html || { echo "build: README.org did not make it into the front page" >&2; exit 1; }
+for src in $(grep -o 'src="[^"h][^"]*"' www/index.html | sed 's/src="//; s/"$//'); do
+  test -f "www/$src" || { echo "build: front page image missing: $src" >&2; exit 1; }
+done
 echo "build: $(find www -name '*.html' | wc -l | tr -d ' ') pages in site/www ($count plans)"

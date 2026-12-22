@@ -4,12 +4,15 @@
 #+HTML_HEAD: <style>#minitoc{display:none}</style>
 
 # Each top-level heading is a tab. The first is the repo's README.org, pulled in
-# as is, so the front page and the README can never disagree.
+# as is (build.sh only fixes its image paths), so the front page and the README can
+# never disagree.
+# assets/under-construction.gif: "Under construction graphic.gif" from Wikimedia
+# Commons, released into the public domain by its author.
 * Home
 :PROPERTIES:
 :CUSTOM_ID: home
 :END:
-#+INCLUDE: "../../README.org" :minlevel 2
+#+INCLUDE: "readme.inc" :minlevel 2
 
 * Plans
 :PROPERTIES:
