@@ -1,0 +1,7 @@
+{"pods":[
+ {"id":"pod_abc123","name":"oq-qwengine-1798000000","status":"RUNNING","cost":1.39,"createdAt":"2026-12-22T10:00:00Z","startedAt":"2026-12-22T10:01:00Z",
+  "image":"ubuntu:24.04","ports":["22/tcp"],"dataCenterId":"EU-RO-1","ssh":{"proxy":null,"direct":null},"runtime":null,
+  "gpu":{"id":"NVIDIA GeForce RTX 5090","count":1,"vcpuCount":12,"memory":92}},
+ {"id":"pod_other","name":"my-training-pod","status":"RUNNING","cost":0.35,"createdAt":"2026-12-20T10:00:00Z","startedAt":null,
+  "image":"runpod/pytorch","ports":[],"dataCenterId":"US-TX-3","ssh":{"proxy":null,"direct":null},"runtime":null}],
+ "pagination":{"nextCursor":null}}

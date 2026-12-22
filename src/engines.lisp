@@ -1,0 +1,82 @@
+(in-package :oq)
+
+;;; Engine profiles. Each is a directory under engines/ with profile.sexp (data, never
+;;; evaluated), install.sh and serve.sh. Nothing in a profile mentions RunPod.
+
+(defun engine-names ()
+  (sort (mapcar (lambda (dir) (car (last (pathname-directory dir))))
+                (uiop:subdirectories (share-file "engines/")))
+        #'string<))
+
+(defun engine-dir (name)
+  (share-file (format nil "engines/~a/" name)))
+
+(defun load-engine (name)
+  (let ((file (merge-pathnames "profile.sexp" (engine-dir name))))
+    (unless (probe-file file)
+      (fail "Unknown engine ~s. Available: ~{~a~^, ~}" name (engine-names)))
+    (read-sexp-file file)))
+
+(defun engine-script (name script)
+  (read-file (merge-pathnames script (engine-dir name))))
+
+(defun opencode-model-id (profile)
+  "The name this engine's model gets in opencode, e.g. qwen4-qwengine-256k."
+  (getf profile :client-model))
+
+;;; The pod request
+
+(defparameter *pod-command*
+  "mkdir -p /opt/oq && printf %s \"$OQ_BOOTSTRAP_B64\" | base64 -d > /opt/oq/bootstrap.sh && exec bash /opt/oq/bootstrap.sh"
+  "What the pod runs: unpack the bootstrap script from its environment and hand over to it.")
+
+(defun pod-env (profile &key api-key public-key deadline idle-minutes port)
+  (let ((env (obj "OQ_ENGINE" (getf profile :name)
+                  "OQ_API_KEY" api-key
+                  "OQ_PORT" (princ-to-string port)
+                  "OQ_CONTEXT" (princ-to-string (getf profile :context))
+                  "OQ_SSH_PUBKEY" public-key
+                  "OQ_DEADLINE" (princ-to-string (unix-time deadline))
+                  "OQ_IDLE_MINUTES" (princ-to-string idle-minutes)
+                  "OQ_BOOTSTRAP_B64" (base64 (read-file (share-file "pod/bootstrap.sh")))
+                  "OQ_INSTALL_B64" (base64 (engine-script (getf profile :name) "install.sh"))
+                  "OQ_SERVE_B64" (base64 (engine-script (getf profile :name) "serve.sh")))))
+    (loop for (k v) on (getf profile :env) by #'cddr
+          do (setf (gethash k env) v))
+    env))
+
+(defun pod-request (profile config &key api-key public-key now hours)
+  "The body for POST /pods. The pod ends itself at the deadline (its main process exits and
+terminateOnExit removes it); stopAt, ten minutes later, is a second line of defence."
+  (let* ((deadline (+ now (round (* hours 3600))))
+         (name (format nil "oq-~a-~a" (getf profile :name) (unix-time now))))
+    (obj "name" name
+         "image" (getf profile :image)
+         "cloud" (getf config :cloud)
+         "gpu" (obj "id" (getf config :gpu-id)
+                    "count" 1
+                    "minRamPerGpu" (getf config :min-ram-gb))
+         "dataCenterIds" (vector (getf config :datacenter))
+         "disk" (getf profile :disk-gb)
+         "ports" (vector "22/tcp")
+         "mounts" (obj "network" (vector (obj "volumeId" (getf config :volume-id)
+                                              "path" "/workspace")))
+         "entrypoint" (vector "/bin/bash" "-c")
+         "cmd" (vector *pod-command*)
+         "env" (pod-env profile :api-key api-key :public-key public-key :deadline deadline
+                                :idle-minutes (getf config :idle-minutes)
+                                :port (getf config :local-port))
+         "stopAt" (rfc3339 (+ deadline 600))
+         "restarts" (obj "policy" "NEVER" "terminateOnExit" t))))
+
+(defun redact-request (body)
+  "A copy of a pod request that is safe to print: secrets and embedded scripts are replaced."
+  (let ((copy (from-json (to-json body))))
+    (let ((env (jget copy "env")))
+      (when env
+        (dolist (k '("OQ_API_KEY"))
+          (when (gethash k env) (setf (gethash k env) "<hidden>")))
+        (dolist (k '("OQ_BOOTSTRAP_B64" "OQ_INSTALL_B64" "OQ_SERVE_B64"))
+          (when (gethash k env)
+            (setf (gethash k env) (format nil "<script, ~d bytes>" (length (gethash k env))))))))
+    copy))

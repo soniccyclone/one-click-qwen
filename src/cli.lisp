@@ -1,0 +1,160 @@
+(in-package :oq)
+
+;;; The command line.
+
+(defun prompt (question &optional default)
+  (format t "~a~@[ [~a]~]: " question default)
+  (finish-output)
+  (let ((line (string-trim '(#\Space #\Tab #\Return) (or (read-line *standard-input* nil) ""))))
+    (if (zerop (length line)) default line)))
+
+(defun yes-p (question)
+  (member (prompt (format nil "~a (yes/no)" question) "no") '("y" "yes") :test #'string-equal))
+
+;;; init
+
+(defun init ()
+  (say "one-click-qwen setup. Nothing that costs money happens without a yes.~%")
+  (unless (or (getenv "RUNPOD_API_KEY") (read-secret "runpod.key"))
+    (let ((key (prompt "RunPod API key (console, Settings, API Keys)")))
+      (unless key (fail "No key given."))
+      (write-secret "runpod.key" key)))
+  (handler-case (say "Key accepted. Account balance: $~,2f~%" (or (jget (account-balance) "balanceAmount") 0))
+    (api-error (e) (when (= (api-error-status e) 401)
+                     (ignore-errors (delete-file (secret-path "runpod.key"))))
+      (error e)))
+  (ensure-ssh-key)
+  (engine-api-key)
+  (let* ((config (load-config))
+         (rows (print-stock config)))
+    (terpri)
+    (let ((datacenter (or (getf config :datacenter)
+                          (prompt "Datacenter to use (the storage volume will live there; empty to stop here)"))))
+      (unless datacenter
+        (say "Stopped before choosing a datacenter. Watch stock with: oq find --log   Then run oq init again.")
+        (return-from init nil))
+      (let ((row (find datacenter rows :key #'first :test #'string-equal)))
+        (unless row (fail "~a is not in the list above." datacenter))
+        (unless (fifth row) (fail "~a does not offer network volumes." (first row)))
+        (setf datacenter (first row)))
+      (setf config (set-config :datacenter datacenter))
+      (cond ((getf config :volume-id)
+             (say "Using existing volume ~a." (getf config :volume-id)))
+            (t
+             (let ((existing (find-if (lambda (v) (and (equal (jget v "name") (getf config :volume-name))
+                                                       (equal (jget v "dataCenter") datacenter)))
+                                      (list-volumes))))
+               (cond (existing
+                      (set-config :volume-id (jget existing "id"))
+                      (say "Found your existing volume ~a in ~a." (jget existing "id") datacenter))
+                     ((yes-p (format nil "Create a ~d GB storage volume in ~a? It bills monthly from now until you delete it"
+                                     (getf config :volume-gb) datacenter))
+                      (let ((volume (create-volume (getf config :volume-name) (getf config :volume-gb) datacenter)))
+                        (set-config :volume-id (jget volume "id"))
+                        (say "Created volume ~a." (jget volume "id"))))
+                     (t (say "No volume created. Run oq init again when ready.")
+                        (return-from init nil))))))
+      (say "~%Setup is complete. Next: oq opencode --write   then: oq up --yes")
+      t)))
+
+;;; doctor
+
+(defun doctor ()
+  (let ((config (load-config)) (ok t))
+    (flet ((check (label thunk)
+             (multiple-value-bind (good note)
+                 (handler-case (funcall thunk)
+                   (error (e) (values nil (princ-to-string e))))
+               (say "~:[FAIL~;ok  ~]  ~a~@[: ~a~]" good label note)
+               (unless good (setf ok nil)))))
+      (check "ssh client" (lambda () (uiop:run-program '("ssh" "-V") :ignore-error-status nil :error-output nil) t))
+      (check "RunPod API key" (lambda () (runpod-key) t))
+      (check "RunPod account" (lambda ()
+                                (let ((b (jget (account-balance) "balanceAmount")))
+                                  (values (and b (> b 1.5)) (format nil "balance $~,2f~:[ (one hour of GPU needs about $1.40)~;~]" (or b 0) (and b (> b 1.5)))))))
+      (check "datacenter chosen" (lambda () (values (and (getf config :datacenter) t) (or (getf config :datacenter) "run: oq init"))))
+      (check "storage volume" (lambda ()
+                                (let ((id (getf config :volume-id)))
+                                  (unless id (return-from doctor (progn (say "FAIL  storage volume: run: oq init") nil)))
+                                  (let ((v (find id (list-volumes) :key (lambda (v) (jget v "id")) :test #'equal)))
+                                    (values (and v t) (if v (format nil "~a, ~d GB in ~a" id (jget v "size") (jget v "dataCenter"))
+                                                          (format nil "~a no longer exists" id)))))))
+      (check "engine profiles" (lambda () (values (and (engine-names) t) (format nil "~{~a~^, ~}" (engine-names)))))
+      (check "leftover pods" (lambda ()
+                               (let ((pods (remove "TERMINATED" (our-pods) :key (lambda (p) (jget p "status")) :test #'string=)))
+                                 (values (null pods) (if pods (format nil "~{~a~^, ~} -- remove with: oq down" (mapcar #'describe-pod pods)) "none"))))))
+    (say (if ok "~%Everything needed is in place." "~%Fix the first FAIL above."))
+    ok))
+
+;;; clingon wiring
+
+(defun flag (name description &optional short)
+  (clingon:make-option :flag :description description :long-name name :short-name short
+                             :key (intern (string-upcase name) :keyword)))
+
+(defmacro defcommand (name description (&key options usage) &body body)
+  "A subcommand whose handler runs BODY with CMD bound and returns its value as success."
+  `(clingon:make-command
+    :name ,name :description ,description :usage ,usage :options (list ,@options)
+    :handler (lambda (cmd) (declare (ignorable cmd)) ,@body)))
+
+(defun wrapper-text () (read-file (share-file "share/wrapper.sh")))
+
+(defun parse-up-arguments (arguments)
+  "ARGUMENTS are [engine] [hours] in either order. Returns engine name or NIL, hours or NIL."
+  (let (engine hours)
+    (dolist (a arguments)
+      (let ((number (ignore-errors (let ((*read-eval* nil)) (read-from-string a)))))
+        (cond ((and (realp number) (plusp number)) (setf hours number))
+              ((member a (engine-names) :test #'string=) (setf engine a))
+              (t (fail "~s is neither an engine (~{~a~^, ~}) nor a number of hours." a (engine-names))))))
+    (values engine hours)))
+
+(defun app ()
+  (clingon:make-command
+   :name "oq"
+   :description "Rent an RTX 5090, put an abliterated Qwen4-35B-A3B on it, and give it back."
+   :version (asdf:component-version (asdf:find-system "one-click-qwen"))
+   :handler (lambda (cmd) (clingon:print-usage cmd t))
+   :sub-commands
+   (list
+    (defcommand "init" "First-run setup: API key, datacenter, storage volume." () (init))
+    (defcommand "doctor" "Check every prerequisite." () (unless (doctor) (uiop:quit 1)))
+    (defcommand "find" "Show where the GPU can be rented now."
+        (:options ((flag "log" "append the result to a log in the data directory")))
+      (print-stock (load-config) :log (clingon:getopt cmd :log)))
+    (defcommand "up" "Rent the pod, start the engine, hold the tunnel. Ctrl-C ends it."
+        (:usage "[qwengine|strata] [hours] [--yes]"
+         :options ((flag "yes" "really create the pod and start paying for it" #\y)))
+      (multiple-value-bind (engine hours) (parse-up-arguments (clingon:command-arguments cmd))
+        (up engine :hours hours :yes (clingon:getopt cmd :yes))))
+    (defcommand "status" "Pods from this tool, their age and cost so far." () (status))
+    (defcommand "logs" "The pod's startup and server log." () (logs))
+    (defcommand "down" "Terminate the pod and stop the spend."
+        (:options ((flag "yes" "accepted for symmetry; down never asks" #\y)))
+      (down))
+    (defcommand "smoke" "List models, stream a reply, make a tool call." () (unless (smoke) (uiop:quit 1)))
+    (defcommand "ctxtest" "Fill the context window; check recall and speed."
+        (:usage "[tokens ...]")
+      (unless (ctxtest :sizes (mapcar #'parse-integer (clingon:command-arguments cmd)))
+        (uiop:quit 1)))
+    (defcommand "opencode" "Print, or write, the opencode provider entry."
+        (:options ((flag "write" "merge it into the opencode config")))
+      (opencode-command :write (clingon:getopt cmd :write)))
+    (defcommand "wrapper" "Print the small shell script that runs this container as `oq`." ()
+      (write-string (wrapper-text))))))
+
+(defun main (arguments)
+  "Run the command line with ARGUMENTS (a list of strings). Returns normally; errors are signalled."
+  (clingon:run (app) arguments))
+
+(defun toplevel ()
+  "Entry point of the built program."
+  (setf *random-state* (make-random-state t))
+  (handler-case (main (uiop:command-line-arguments))
+    (oq-error (e)
+      (format *error-output* "~&oq: ~a~%" e)
+      (uiop:quit 1))
+    (sb-sys:interactive-interrupt ()
+      (format *error-output* "~&Interrupted.~%")
+      (uiop:quit 130))))

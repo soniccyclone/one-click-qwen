@@ -1,0 +1,7 @@
+{"dataCenters":[
+ {"id":"EU-RO-1","name":"EU Romania 1","region":"EUROPE","globalNetwork":true,"networkVolumeTypes":["STANDARD"],
+  "networkVolumePrice":{"standardPerGbMonth":0.09},"podDiskPrice":{"containerDiskPerGbMonth":0.1,"volumeDiskRunningPerGbMonth":0.1,"volumeDiskStoppedPerGbMonth":0.2},"compliance":["GDPR"]},
+ {"id":"US-TX-3","name":"US Texas 3","region":"NORTH_AMERICA","globalNetwork":true,"networkVolumeTypes":["STANDARD","HIGH_PERFORMANCE"],
+  "networkVolumePrice":{"standardPerGbMonth":0.09,"highPerformancePerGbMonth":0.14},"podDiskPrice":{"containerDiskPerGbMonth":0.1,"volumeDiskRunningPerGbMonth":0.1,"volumeDiskStoppedPerGbMonth":0.2},"compliance":[]},
+ {"id":"EU-SE-1","name":"EU Sweden 1","region":"EUROPE","globalNetwork":false,"networkVolumeTypes":[],
+  "networkVolumePrice":{},"podDiskPrice":{"containerDiskPerGbMonth":0.1,"volumeDiskRunningPerGbMonth":0.1,"volumeDiskStoppedPerGbMonth":0.2},"compliance":[]}]}

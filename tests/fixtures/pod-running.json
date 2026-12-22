@@ -1,0 +1,6 @@
+{"id":"pod_abc123","name":"oq-qwengine-1798000000","status":"RUNNING","cost":1.39,"createdAt":"2026-12-22T10:00:00Z","startedAt":"2026-12-22T10:01:00Z",
+ "image":"ubuntu:24.04","ports":["22/tcp"],"dataCenterId":"EU-RO-1",
+ "ssh":{"proxy":{"host":"ssh.runpod.io","port":22,"username":"abc-64411eb2","command":"ssh abc-64411eb2@ssh.runpod.io"},
+        "direct":{"host":"45.23.12.1","port":43210,"username":"root","command":"ssh root@45.23.12.1 -p 43210"}},
+ "runtime":{"ports":[{"private":22,"public":43210,"type":"tcp","ip":"45.23.12.1"}]},
+ "gpu":{"id":"NVIDIA GeForce RTX 5090","count":1,"vcpuCount":12,"memory":92}}

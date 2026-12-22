@@ -6,3 +6,5 @@ site/org/plans/
 # Plans are rendered to HTML beside the org file for local reading; the site builds its own copy.
 plans/*.html
 site/org/readme.inc
+bin/
+*.fasl

@@ -1,0 +1,7 @@
+#+TITLE: Test fixtures
+
+These JSON files stand in for RunPod's replies so the tests cost nothing and need no account.
+
+They were written by hand from the field names and example values in RunPod's published schema
+(=https://api.runpod.io/v2/openapi.json=, read 2026-12-22). They are not recordings of real
+replies. Replace them with real ones once the tool has been run against a live account.
