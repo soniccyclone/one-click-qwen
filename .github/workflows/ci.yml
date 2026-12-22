@@ -1,0 +1,24 @@
+name: ci
+# Builds the image (the build runs the unit tests) and rehearses a whole session
+# against a fake RunPod API. Nothing is rented and nothing is published.
+on:
+  push:
+    branches: [master]
+    paths-ignore: ['plans/**', 'site/**', 'README.org']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image (runs the unit tests)
+        run: podman build -t oq:dev .
+      - name: Lint the shell scripts
+        run: shellcheck -S warning pod/bootstrap.sh share/wrapper.sh engines/*/*.sh tests/*.sh
+      - name: Rehearse a session
+        run: |
+          sudo apt-get install -y --no-install-recommends openssh-server >/dev/null
+          sudo mkdir -p /run/sshd
+          OQ_IMAGE=oq:dev sh tests/rehearsal.sh "$PWD/tests/oq-container.sh"

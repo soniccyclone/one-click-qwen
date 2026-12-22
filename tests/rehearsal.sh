@@ -14,7 +14,8 @@ cleanup() { for p in $pids; do kill "$p" 2>/dev/null || true; done; rm -rf "$W";
 trap cleanup EXIT
 
 export OQ_DATA="$W/data" RUNPOD_API_KEY=test-key OQ_RUNPOD_URL="http://127.0.0.1:$API/v2"
-export OQ_ENGINE_PORT=$ENGINE OQ_SSH_USER="$(id -un)"
+OQ_SSH_USER=$(id -un)
+export OQ_ENGINE_PORT=$ENGINE OQ_SSH_USER
 mkdir -p "$OQ_DATA"
 printf '(:datacenter "EU-RO-1" :volume-id "vol_test" :local-port %s)\n' "$LOCAL" > "$OQ_DATA/config.sexp"
 

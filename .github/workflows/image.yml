@@ -1,0 +1,44 @@
+name: image
+# A version tag (v1.2.3) publishes ghcr.io/soniccyclone/one-click-qwen:1.2.3 and :latest
+# for x86-64 and ARM. Each architecture is built on its own runner, then joined.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+  packages: write
+env:
+  IMAGE: ghcr.io/soniccyclone/one-click-qwen
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and push one architecture
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          podman build -t "$IMAGE:$version-${{ matrix.arch }}" \
+            --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
+            --label org.opencontainers.image.licenses=Apache-2.0 \
+            --label org.opencontainers.image.version="$version" .
+          podman run --rm "$IMAGE:$version-${{ matrix.arch }}" --version | grep -Fx "oq version $version"
+          podman push "$IMAGE:$version-${{ matrix.arch }}"
+  join:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish the multi-architecture tags
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for tag in "$version" latest; do
+            podman manifest create "$IMAGE:$tag" \
+              "docker://$IMAGE:$version-amd64" "docker://$IMAGE:$version-arm64"
+            podman manifest push --all "$IMAGE:$tag" "docker://$IMAGE:$tag"
+          done
