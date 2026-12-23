@@ -242,7 +242,11 @@ the first match answers."
     (let ((json (oq::from-json (oq::to-json (oq::opencode-config (oq::load-config))))))
       (is (= 262144 (jget json "providers" "oq" "models" "qwen4-qwengine-256k" "limit" "context")))
       (is (= 1048576 (jget json "providers" "oq" "models" "qwen4-strata-1m" "limit" "context")))
-      (is (string= "http://127.0.0.1:8004/v1" (jget json "providers" "oq" "settings" "baseURL"))))))
+      (is (string= "http://127.0.0.1:8004/v1" (jget json "providers" "oq" "settings" "baseURL")))
+      (is (string= "@ai-sdk/openai-compatible" (jget json "providers" "oq" "package"))
+          "opencode's key is package; it rejects the entry without it")
+      (is (string= "qwen4-35b-a3b" (jget json "providers" "oq" "models" "qwen4-qwengine-256k" "modelID"))
+          "requests must carry the name the engine knows"))))
 
 (test opencode-merge-keeps-what-was-there
   (let* ((base (oq::from-json "{\"model\":\"anthropic/x\",\"providers\":{\"other\":{\"a\":1}}}"))

@@ -2,6 +2,8 @@
 (:name "qwengine"
  :description "Qwen4-35B-A3B abliterated, qwengine, 256K context"
  :client-model "qwen4-qwengine-256k"
+ ;; the name qwengine's API answers to
+ :server-model "qwen4-35b-a3b"
  :context 262144
  :max-output 32768
  :ctxtest-sizes (200000 250000)

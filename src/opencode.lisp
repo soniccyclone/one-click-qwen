@@ -8,13 +8,17 @@
     (dolist (name (engine-names))
       (let ((profile (load-engine name)))
         (setf (gethash (getf profile :client-model) models)
-              (obj "name" (getf profile :description)
-                   "limit" (obj "context" (getf profile :context)
-                                "output" (getf profile :max-output))))))
+              (let ((model (obj "name" (getf profile :description)
+                                "limit" (obj "context" (getf profile :context)
+                                             "output" (getf profile :max-output)))))
+                ;; What the engine itself calls the model, when it is not our name for it.
+                (when (getf profile :server-model)
+                  (setf (gethash "modelID" model) (getf profile :server-model)))
+                model))))
     (obj "providers"
          (obj "oq"
               (obj "name" "one-click-qwen"
-                   "npm" "@ai-sdk/openai-compatible"
+                   "package" "@ai-sdk/openai-compatible"
                    "settings" (obj "baseURL" (local-url (getf config :local-port) "/v1")
                                    "apiKey" (engine-api-key))
                    "models" models)))))
@@ -44,6 +48,9 @@
                                 (obj "$schema" "https://opencode.ai/config.json"))))
              (when (probe-file file)
                (uiop:copy-file file (format nil "~a.bak" (namestring file))))
+             ;; Our own entry is replaced whole, so a field an older oq wrote does not linger.
+             (let ((providers (gethash "providers" existing)))
+               (when (hash-table-p providers) (remhash "oq" providers)))
              (write-private-file file (to-json (merge-json existing ours) :pretty t))
              (say "Wrote the oq provider to ~a~@[ (previous version kept as opencode.json.bak)~]."
                   (namestring file) (probe-file (format nil "~a.bak" (namestring file)))))))))
