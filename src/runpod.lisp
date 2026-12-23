@@ -81,6 +81,15 @@ the network. Tests bind it.")
     (find gpu-id (coerce (or (jget reply "gpus") #()) 'list)
           :key (lambda (g) (jget g "id")) :test #'string=)))
 
+(defun gpu-catalog (&key (cloud "SECURE") min-ram-gb)
+  "Every GPU type with its stock right now."
+  (coerce (or (jget (api :get "/catalog/gpus"
+                         :query (list "include" "AVAILABILITY" "product" "POD" "cloud" cloud
+                                      "minRamPerGpu" min-ram-gb))
+                    "gpus")
+              #())
+          'list))
+
 (defun list-datacenters ()
   (coerce (or (jget (api :get "/catalog/datacenters") "dataCenters") #()) 'list))
 

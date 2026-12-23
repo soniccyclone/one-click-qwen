@@ -29,7 +29,12 @@
          (rows (print-stock config)))
     (terpri)
     (let ((datacenter (or (getf config :datacenter)
-                          (prompt "Datacenter to use (the storage volume will live there; empty to stop here)"))))
+                          (prompt "Datacenter for a storage volume, or \"any\" for no volume and whichever datacenter has stock (empty to stop here)"))))
+      (when (and datacenter (string-equal datacenter "any"))
+        (set-config :anywhere t)
+        (say "~%No volume: each session rents wherever there is stock, then builds the engine and downloads the model.")
+        (say "Setup is complete. Next: oq opencode --write   then: oq up --yes")
+        (return-from init t))
       (unless datacenter
         (say "Stopped before choosing a datacenter. Watch stock with: oq find --log   Then run oq init again.")
         (return-from init nil))
@@ -72,13 +77,17 @@
       (check "RunPod account" (lambda ()
                                 (let ((b (jget (account-balance) "balanceAmount")))
                                   (values (and b (> b 1.5)) (format nil "balance $~,2f~:[ (one hour of GPU needs about $1.40)~;~]" (or b 0) (and b (> b 1.5)))))))
-      (check "datacenter chosen" (lambda () (values (and (getf config :datacenter) t) (or (getf config :datacenter) "run: oq init"))))
-      (check "storage volume" (lambda ()
+      (check "card" (lambda () (values t (getf config :gpu-id))))
+      (when (anywhere-p config)
+        (check "storage" (lambda () (values t "none; any datacenter, fresh build and download each session"))))
+      (unless (anywhere-p config)
+       (check "datacenter chosen" (lambda () (values (and (getf config :datacenter) t) (or (getf config :datacenter) "run: oq init"))))
+       (check "storage volume" (lambda ()
                                 (let ((id (getf config :volume-id)))
                                   (unless id (return-from doctor (progn (say "FAIL  storage volume: run: oq init") nil)))
                                   (let ((v (find id (list-volumes) :key (lambda (v) (jget v "id")) :test #'equal)))
                                     (values (and v t) (if v (format nil "~a, ~d GB in ~a" id (jget v "size") (jget v "dataCenter"))
-                                                          (format nil "~a no longer exists" id)))))))
+                                                          (format nil "~a no longer exists" id))))))))
       (check "engine profiles" (lambda () (values (and (engine-names) t) (format nil "~{~a~^, ~}" (engine-names)))))
       (check "leftover pods" (lambda ()
                                (let ((pods (remove "TERMINATED" (our-pods) :key (lambda (p) (jget p "status")) :test #'string=)))
@@ -91,6 +100,29 @@
 (defun flag (name description &optional short)
   (clingon:make-option :flag :description description :long-name name :short-name short
                              :key (intern (string-upcase name) :keyword)))
+
+(defun text-option (name description)
+  (clingon:make-option :string :description description :long-name name
+                               :key (intern (string-upcase name) :keyword)))
+
+(defun set-setting (arguments)
+  "oq set gpu <name> | oq set anywhere yes|no"
+  (destructuring-bind (&optional what value &rest more) arguments
+    (cond ((or more (null value))
+           (fail "Usage: oq set gpu \"<name>\"   or   oq set anywhere yes|no"))
+          ((string-equal what "gpu")
+           (let ((id (resolve-gpu value (load-config))))
+             (set-config :gpu-id id)
+             (say "oq now rents: ~a" id)))
+          ((string-equal what "anywhere")
+           (let ((on (cond ((member value '("yes" "y" "on" "true") :test #'string-equal) t)
+                           ((member value '("no" "n" "off" "false") :test #'string-equal) nil)
+                           (t (fail "anywhere is yes or no, not ~s." value)))))
+             (set-config :anywhere on)
+             (say (if on
+                      "oq now rents in whichever datacenter has stock, with no storage volume. Any volume you already have is kept, and still bills, until you delete it in the RunPod console."
+                      "oq now rents only beside its storage volume. Run oq init if you have not chosen one."))))
+          (t (fail "~s is not a setting. Settings: gpu, anywhere." what)))))
 
 (defmacro defcommand (name description (&key options usage) &body body)
   "A subcommand whose handler runs BODY with CMD bound and returns its value as success."
@@ -121,16 +153,30 @@
     (defcommand "init" "First-run setup: API key, datacenter, storage volume." () (init))
     (defcommand "doctor" "Check every prerequisite." () (unless (doctor) (uiop:quit 1)))
     (defcommand "find" "Show where the GPU can be rented now."
-        (:options ((flag "log" "append the result to a log in the data directory")))
-      (print-stock (load-config) :log (clingon:getopt cmd :log)))
+        (:usage "[--all] [--gpu NAME] [--log]"
+         :options ((flag "log" "append the result to a log in the data directory")
+                   (flag "all" "list every card with 32 GB of VRAM or more instead")
+                   (text-option "gpu" "look at this card instead of the configured one")))
+      (let ((config (load-config)))
+        (when (clingon:getopt cmd :gpu)
+          (setf (getf config :gpu-id) (resolve-gpu (clingon:getopt cmd :gpu) config)))
+        (if (clingon:getopt cmd :all)
+            (print-gpus config)
+            (print-stock config :log (clingon:getopt cmd :log)))))
+    (defcommand "set" "Change a setting: oq set gpu \"RTX PRO 6000\", oq set anywhere yes"
+        (:usage "gpu <name> | anywhere yes|no")
+      (set-setting (clingon:command-arguments cmd)))
     (defcommand "up" "Rent the pod, start the engine, hold the tunnel. Ctrl-C ends it."
-        (:usage "[qwengine|strata] [hours] [--yes] [--wait] [--debug]"
+        (:usage "[qwengine|strata] [hours] [--yes] [--wait] [--debug] [--gpu NAME] [--anywhere]"
          :options ((flag "yes" "really create the pod and start paying for it" #\y)
                    (flag "wait" "if there is no GPU right now, keep trying until there is" #\w)
-                   (flag "debug" "if the engine fails, keep the pod instead of ending it" #\d)))
+                   (flag "debug" "if the engine fails, keep the pod instead of ending it" #\d)
+                   (flag "anywhere" "this session: no storage volume, whichever datacenter has stock" #\a)
+                   (text-option "gpu" "this session: rent this card instead of the configured one")))
       (multiple-value-bind (engine hours) (parse-up-arguments (clingon:command-arguments cmd))
         (up engine :hours hours :yes (clingon:getopt cmd :yes)
-                   :wait (clingon:getopt cmd :wait) :debug (clingon:getopt cmd :debug))))
+                   :wait (clingon:getopt cmd :wait) :debug (clingon:getopt cmd :debug)
+                   :gpu (clingon:getopt cmd :gpu) :anywhere (clingon:getopt cmd :anywhere))))
     (defcommand "exec" "Run a command in the pod, e.g. oq exec nvidia-smi"
         (:usage "<command> [arguments ...]   (put -- first if an argument starts with a dash)")
       (unless (pod-exec (clingon:command-arguments cmd)) (uiop:quit 1)))

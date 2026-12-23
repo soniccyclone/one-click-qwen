@@ -13,14 +13,16 @@ set -uo pipefail
 ROOT=/workspace/oq
 LOG=$ROOT/logs/bootstrap.log
 
-if ! mountpoint -q /workspace; then
+# With a volume, insist that it is really mounted: a silent fallback to the pod's own disk
+# would download the model again every time. OQ_STORAGE=disk asks for exactly that.
+if [ "${OQ_STORAGE:-volume}" = volume ] && ! mountpoint -q /workspace; then
   echo "bootstrap: no volume mounted at /workspace; refusing to download models to a throwaway disk" >&2
   exit 1
 fi
 mkdir -p "$ROOT/logs" /opt/oq
 exec > >(tee -a "$LOG") 2>&1
 say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
-say "bootstrap: engine=$OQ_ENGINE context=$OQ_CONTEXT port=$OQ_PORT"
+say "bootstrap: engine=$OQ_ENGINE context=$OQ_CONTEXT port=$OQ_PORT storage=${OQ_STORAGE:-volume}"
 
 printf %s "$OQ_INSTALL_B64" | base64 -d > /opt/oq/install.sh
 printf %s "$OQ_SERVE_B64"   | base64 -d > /opt/oq/serve.sh

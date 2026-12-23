@@ -51,10 +51,11 @@ on 127.0.0.1 only), localhost otherwise."
     (error () nil)))
 
 (defun require-setup (config)
-  (unless (getf config :datacenter)
-    (fail "No datacenter chosen yet. Run: oq init"))
-  (unless (getf config :volume-id)
-    (fail "No storage volume yet. Run: oq init")))
+  (unless (anywhere-p config)
+    (unless (getf config :datacenter)
+      (fail "No datacenter chosen yet. Run: oq init   (or rent wherever there is stock: oq set anywhere yes)"))
+    (unless (getf config :volume-id)
+      (fail "No storage volume yet. Run: oq init"))))
 
 (defun describe-pod (pod)
   (format nil "~a (~a, ~a)" (jget pod "id") (jget pod "name") (jget pod "status")))
@@ -111,13 +112,13 @@ on 127.0.0.1 only), localhost otherwise."
   "Block until the catalog shows the GPU in our datacenter. Ctrl-C gives up."
   (let ((tries 0))
     (loop
-      (let ((stock (handler-case (datacenter-stock config (getf config :datacenter))
+      (let ((stock (handler-case (current-stock config)
                      (api-error (e) (say "  (could not check stock: ~a)" e) "NONE"))))
         (unless (string= stock "NONE")
           (return stock)))
       (when (zerop (mod tries 20))
         (say "~a  no ~a in ~a yet; checking every 15 seconds. Ctrl-C to give up."
-             (subseq (rfc3339 (get-universal-time)) 11 19) (getf config :gpu-id) (getf config :datacenter)))
+             (subseq (rfc3339 (get-universal-time)) 11 19) (getf config :gpu-id) (place-name config)))
       (incf tries)
       (sleep 15))))
 
@@ -126,12 +127,13 @@ on 127.0.0.1 only), localhost otherwise."
   (loop
     (let ((stock (if wait
                      (wait-for-stock config)
-                     (datacenter-stock config (getf config :datacenter)))))
+                     (current-stock config))))
       (when (string= stock "NONE")
         (say "No ~a with ~d GB of RAM in ~a right now. Nothing was created. Current stock:~%"
-             (getf config :gpu-id) (getf config :min-ram-gb) (getf config :datacenter))
+             (getf config :gpu-id) (getf config :min-ram-gb) (place-name config))
         (print-stock config)
-        (fail "Try again later, wait for one with: oq up --wait --yes   or choose another datacenter with: oq init")))
+        (fail "Wait for one with: oq up --wait --yes   See other cards with: oq find --all~:[   Or drop the volume and rent anywhere: oq up --anywhere~;~]"
+              (anywhere-p config))))
     (handler-case (return (create-pod (funcall make-body)))
       (api-error (e)
         (cond ((and wait (not (member (api-error-status e) '(401 402 403))))
@@ -142,8 +144,13 @@ on 127.0.0.1 only), localhost otherwise."
                    (ignore-errors (print-stock config)))
                  (error e)))))))
 
-(defun up (engine-name &key hours yes wait debug)
-  (let* ((config (let ((config (load-config))) (require-setup config) config))
+(defun up (engine-name &key hours yes wait debug gpu anywhere)
+  (let* ((config (let ((config (load-config)))
+                   ;; one-off choices for this session; nothing is saved
+                   (when anywhere (setf (getf config :anywhere) t))
+                   (when gpu (setf (getf config :gpu-id) (resolve-gpu gpu config)))
+                   (require-setup config)
+                   config))
          (profile (load-engine (or engine-name (getf config :engine))))
          (hours (or hours (getf config :window-hours)))
          (port (getf config :local-port))
@@ -159,8 +166,10 @@ on 127.0.0.1 only), localhost otherwise."
       (unless yes
         (say "This would create the following pod. Nothing has been created.~%")
         (say "~a~%" (to-json (redact-request (make-body)) :pretty t))
-        (say "Engine ~a, context ~:d tokens, for up to ~a hours in ~a."
-             (getf profile :name) (getf profile :context) hours (getf config :datacenter))
+        (say "Engine ~a on ~a, context ~:d tokens, for up to ~a hours in ~a."
+             (getf profile :name) (getf config :gpu-id) (getf profile :context) hours (place-name config))
+        (when (anywhere-p config)
+          (say "No storage volume: this session builds the engine and downloads the model first, several minutes of paid time."))
         (say "Add --yes to create it and start paying for it.")
         (return-from up nil))
       (refuse-if-pod-exists)
@@ -170,8 +179,8 @@ on 127.0.0.1 only), localhost otherwise."
              (tunnel nil))
         (write-state (list :pod-id pod-id :engine (getf profile :name) :created now
                            :deadline (+ now (round (* hours 3600)))))
-        (say "Pod ~a created at $~,2f/hour. It ends itself after ~a hours whatever happens here."
-             pod-id (or (jget pod "cost") 0) hours)
+        (say "Pod ~a created~@[ in ~a~]: ~a at $~,2f/hour. It ends itself after ~a hours whatever happens here."
+             pod-id (jget pod "dataCenterId") (getf config :gpu-id) (or (jget pod "cost") 0) hours)
         (when debug
           (say "Debug: if the engine fails, the pod is kept (and bills) until the session ends or you press Ctrl-C."))
         (call-with-interrupts

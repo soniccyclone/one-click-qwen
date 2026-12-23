@@ -30,7 +30,7 @@
   "mkdir -p /opt/oq && printf %s \"$OQ_BOOTSTRAP_B64\" | base64 -d > /opt/oq/bootstrap.sh && exec bash /opt/oq/bootstrap.sh"
   "What the pod runs: unpack the bootstrap script from its environment and hand over to it.")
 
-(defun pod-env (profile &key api-key public-key deadline idle-minutes port fail-hold)
+(defun pod-env (profile &key api-key public-key deadline idle-minutes port fail-hold (storage "volume"))
   (let ((env (obj "OQ_ENGINE" (getf profile :name)
                   "OQ_API_KEY" api-key
                   "OQ_PORT" (princ-to-string port)
@@ -38,6 +38,7 @@
                   "OQ_SSH_PUBKEY" public-key
                   "OQ_DEADLINE" (princ-to-string (unix-time deadline))
                   "OQ_IDLE_MINUTES" (princ-to-string idle-minutes)
+                  "OQ_STORAGE" storage
                   ;; Seconds a pod whose engine failed stays up before it ends itself.
                   "OQ_FAIL_HOLD" (princ-to-string (or fail-hold 120))
                   ;; A stock image does not ask for the CUDA libraries; say so explicitly.
@@ -53,27 +54,36 @@
   "The body for POST /pods. The pod ends itself at the deadline (its main process exits and
 terminateOnExit removes it); stopAt, ten minutes later, is a second line of defence."
   (let* ((deadline (+ now (round (* hours 3600))))
-         (name (format nil "oq-~a-~a" (getf profile :name) (unix-time now))))
-    (obj "name" name
-         "image" (getf profile :image)
-         "cloud" (getf config :cloud)
-         "gpu" (obj "id" (getf config :gpu-id)
-                    "count" 1
-                    "minRamPerGpu" (getf config :min-ram-gb))
-         "dataCenterIds" (vector (getf config :datacenter))
-         "disk" (getf profile :disk-gb)
-         "ports" (vector "22/tcp")
-         "mounts" (obj "network" (vector (obj "volumeId" (getf config :volume-id)
-                                              "path" "/workspace")))
-         "entrypoint" (vector "/bin/bash" "-c")
-         "cmd" (vector *pod-command*)
-         "env" (pod-env profile :api-key api-key :public-key public-key :deadline deadline
+         (name (format nil "oq-~a-~a" (getf profile :name) (unix-time now)))
+         (anywhere (getf config :anywhere))
+         (body (obj "name" name
+                    "image" (getf profile :image)
+                    "cloud" (getf config :cloud)
+                    "gpu" (obj "id" (getf config :gpu-id)
+                               "count" 1
+                               "minRamPerGpu" (getf config :min-ram-gb))
+                    "ports" (vector "22/tcp")
+                    "entrypoint" (vector "/bin/bash" "-c")
+                    "cmd" (vector *pod-command*))))
+    ;; With a volume the pod must sit beside it. Without one, RunPod picks the datacenter
+    ;; and everything lives on the pod's own disk, which goes when the pod does.
+    (cond (anywhere
+           (setf (gethash "disk" body) (max (getf profile :disk-gb) (getf config :anywhere-disk-gb))))
+          (t
+           (setf (gethash "dataCenterIds" body) (vector (getf config :datacenter))
+                 (gethash "disk" body) (getf profile :disk-gb)
+                 (gethash "mounts" body) (obj "network" (vector (obj "volumeId" (getf config :volume-id)
+                                                                     "path" "/workspace"))))))
+    (setf (gethash "env" body)
+          (pod-env profile :api-key api-key :public-key public-key :deadline deadline
+                                :storage (if anywhere "disk" "volume")
                                 :idle-minutes (getf config :idle-minutes)
                                 ;; --debug: a failed pod is kept for the whole session
                                 :fail-hold (and debug (round (* hours 3600)))
                                 :port (engine-port))
-         "stopAt" (rfc3339 (+ deadline 600))
-         "restarts" (obj "policy" "NEVER" "terminateOnExit" t))))
+          (gethash "stopAt" body) (rfc3339 (+ deadline 600))
+          (gethash "restarts" body) (obj "policy" "NEVER" "terminateOnExit" t))
+    body))
 
 (defun redact-request (body)
   "A copy of a pod request that is safe to print: secrets and embedded scripts are replaced."

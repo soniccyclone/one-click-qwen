@@ -31,7 +31,11 @@
     :engine "qwengine"
     :local-port 8004
     :datacenter nil
-    :volume-id nil)
+    :volume-id nil
+    ;; True: no storage volume, any datacenter; each session builds and downloads afresh.
+    :anywhere nil
+    ;; Container disk when there is no volume: the model, the toolkit and the build live on it.
+    :anywhere-disk-gb 120)
   "Settings and their defaults. config.sexp in the data directory overrides them.")
 
 ;; The port the model server listens on inside the pod. The local port can differ.

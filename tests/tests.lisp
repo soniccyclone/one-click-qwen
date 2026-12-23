@@ -154,6 +154,29 @@ the first match answers."
       (is (search "bootstrap" (cl-base64:base64-string-to-string (jget json "env" "OQ_BOOTSTRAP_B64"))))
       (is (< (length (oq::to-json body)) 102400) "RunPod rejects request bodies over 102,400 bytes"))))
 
+(test pod-request-without-a-volume
+  (with-scratch ()
+    (configured)
+    (let* ((config (append (list :anywhere t :gpu-id "NVIDIA RTX PRO 6000 Blackwell Server Edition")
+                           (oq::load-config)))
+           (body (oq::pod-request (oq::load-engine "qwengine") config
+                                  :api-key "k" :public-key "ssh-ed25519 AAAA test"
+                                  :now (get-universal-time) :hours 2 :debug t))
+           (json (oq::from-json (oq::to-json body))))
+      (is (null (nth-value 1 (gethash "mounts" json))) "no volume is attached")
+      (is (null (nth-value 1 (gethash "dataCenterIds" json))) "RunPod chooses the datacenter")
+      (is (= 120 (jget json "disk")) "the pod's own disk has to hold the model")
+      (is (string= "disk" (jget json "env" "OQ_STORAGE")))
+      (is (string= "NVIDIA RTX PRO 6000 Blackwell Server Edition" (jget json "gpu" "id")))
+      (is (= 64 (jget json "gpu" "minRamPerGpu")))
+      (is (string= "7200" (jget json "env" "OQ_FAIL_HOLD")) "--debug keeps a failed pod for the session")
+      (is (eq t (jget json "restarts" "terminateOnExit")) "it still ends itself"))))
+
+(test setup-is-not-needed-to-rent-anywhere
+  (with-scratch ()
+    (signals oq::oq-error (oq::require-setup (oq::load-config)))
+    (finishes (oq::require-setup (append (list :anywhere t) (oq::load-config))))))
+
 (test printed-requests-hide-secrets
   (with-scratch ()
     (configured)

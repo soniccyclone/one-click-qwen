@@ -227,6 +227,13 @@ Everything in steps 1 to 10 exists on =master=. Nothing has been rented and no i
 
 *Not checked, needs a real pod:* both engines' install and serve scripts; RunPod accepting the entrypoint override and terminating on exit; whether 5090 hosts with 64 GB RAM exist; opencode accepting the generated config (not installed here). The saved API responses in =tests/fixtures/= are written from RunPod's published schema, not recorded.
 
+*First real pod, 2026-12-23* (RTX 5090, EU-RO-1, 12 cents): RunPod accepted the entrypoint override; SSH, host-key pinning, the tunnel and =oq logs= worked; qwengine's installer ran unattended and built in about four minutes; pod creation to first server launch was about six and a half minutes including the 46 GB download. The server then failed with "cannot select CUDA device 0", and the pod ended itself as designed. Cause not yet known: qwengine builds against CUDA 13.4 and RunPod's catalog lists 13.2 as the only level on every card, which is the leading guess. 5090 hosts report 92 GB of system RAM at minimum, so the 64 GB requirement is always met.
+
+*Decided by the user on 2026-12-23, after 5090 stock proved to flicker between none and LOW:*
+- *The 5090-only rule is relaxed.* An equal or better card may be rented when no 5090 can be had. The tool never switches on its own: =oq set gpu=, =oq up --gpu=, =oq find --all=. Engines keep their 32 GB settings on bigger cards.
+- *The storage volume is optional.* =oq set anywhere yes= (or =--anywhere=) rents in whichever datacenter has stock, on the pod's own disk, and rebuilds and re-downloads each session. The user deleted the EU-RO-1 volume and is using this mode while trying things out.
+- *Added for the same reason:* =oq up --wait= (keep trying until there is stock), =oq up --debug= (keep a pod whose engine failed), =oq exec=, =oq retry=.
+
 *Changed from the steps above while building:*
 - The pod ends itself (step 5). This replaced the weaker stop-time-only safety net.
 - The pod's SSH host key and logs are fetched through RunPod's exec API, so the first SSH connection is already pinned.

@@ -32,14 +32,14 @@ opencode           # in another terminal: talk to it
 
 - Not a shared service. One request at a time, one user.
 - Not always on. Nothing runs, and nothing but the storage volume bills, until you run =oq up=.
-- Not for other GPUs. It targets the RTX 5090 so the same setup can move to a 5090 you own. If there is no 5090 to rent, it says so and rents nothing.
+- Not tuned for other GPUs. It targets the RTX 5090 so the same setup can move to a 5090 you own. You can point it at an equal or bigger card when no 5090 can be had (see When there is no 5090), but it never switches cards on its own.
 
 * What it costs
 
 | Item | Cost | When |
 |---+---+---|
 | RTX 5090 pod | about $1.39/hour; =oq find= shows the real price where you are renting | only while =oq up= is running |
-| 100 GB network volume | about $7 a month; =oq init= shows the real price before creating it | always, until you delete it |
+| 100 GB network volume (optional) | about $9 a month; =oq init= shows the real price before creating it | always, until you delete it |
 | RunPod minimum deposit | $10 | once |
 
 RunPod credit is not refundable. A two-hour session is about $2.80 at the price above.
@@ -109,6 +109,20 @@ oq up strata 4 --yes   # the 1M-context engine, 4-hour window
 oq up --wait --yes     # no 5090 free right now? keep trying until there is one
 #+end_src
 
+** When there is no 5090
+
+5090s on RunPod come and go by the minute. Three things help, and they combine:
+
+#+begin_src sh
+oq up --wait --yes                 # keep checking every 15 seconds and rent the moment one appears
+oq set anywhere yes                # no storage volume: rent in whichever datacenter has stock
+oq find --all                      # every card with 32 GB of VRAM or more, with price and stock
+oq set gpu "RTX PRO 6000"          # rent that card from now on (or once: oq up --gpu "RTX PRO 6000")
+#+end_src
+
+- *Anywhere* trades the storage volume for reach. A volume ties you to one datacenter; without it RunPod can place the pod in any of them. The price is that every session builds the engine and downloads the model before it is ready, a few minutes of paid time, and there is no monthly volume charge. =oq init= offers this when it asks for a datacenter: answer =any=.
+- *Another card* costs more per hour and is untested: the engines are tuned for the RTX 5090 and their published speeds were measured on it. On a bigger card the engines keep their 32 GB settings, so what you see is close to what a 5090 would do, not what the bigger card could do.
+
 =oq up= stays in the foreground. It prints progress, then how long startup took, the address, and the model name to pick in opencode. Press Ctrl-C to end the session: it terminates the pod and waits until RunPod confirms it is gone.
 
 From another terminal:
@@ -120,7 +134,7 @@ oq smoke               # lists models, streams a reply, makes a tool call, print
 oq down                # terminates the pod; same as Ctrl-C in the first terminal
 #+end_src
 
-The first =oq up= for each engine downloads its model onto the volume and, for qwengine, builds the engine. That takes a while and the pod bills during it. Later starts reuse what is on the volume.
+The first =oq up= for each engine downloads its model onto the volume and, for qwengine, builds the engine. That takes a few minutes and the pod bills during it. Later starts reuse what is on the volume. Without a volume (=oq set anywhere yes=) every start does this.
 
 In opencode, pick the model that matches the running engine: =oq/qwen4-qwengine-256k= or =oq/qwen4-strata-1m=.
 
@@ -142,7 +156,8 @@ Consider yourself a 90s unix hacker part of the gplv2 movement.
 |---+---+---|
 | =oq init= | first-run setup: key, datacenter, volume | the volume, after you say yes |
 | =oq doctor= | checks every prerequisite | no |
-| =oq find [--log]= | shows where a 5090 can be rented now, and which hosts have 64 GB RAM | no |
+| =oq find [--log] [--all] [--gpu NAME]= | shows where the card can be rented now; =--all= lists every card with 32 GB of VRAM or more | no |
+| =oq set gpu NAME= / =oq set anywhere yes= | changes the card, or drops the storage volume to rent in any datacenter | no |
 | =oq opencode [--write]= | prints, or writes, the opencode provider entry | no |
 | =oq up [engine] [hours]= | rents the pod, starts the engine, holds the tunnel. =--wait= keeps trying until a GPU is free; =--debug= keeps the pod if the engine fails | yes, with =--yes= |
 | =oq exec <command>= | runs a command in the pod | no |
