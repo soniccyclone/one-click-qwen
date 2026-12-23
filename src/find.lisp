@@ -30,13 +30,14 @@
                           (jget dc "networkVolumePrice" "standardPerGbMonth")))
       #'> :key (lambda (row) (availability-rank (third row))))
      (jget (or with-ram any) "price" (string-downcase cloud))
-     (jget with-ram "minRam"))))
+     (jget with-ram "minRam")
+     (length centers))))
 
 (defun availability-rank (word)
   (or (position word '("NONE" "LOW" "MEDIUM" "HIGH") :test #'string=) 0))
 
 (defun print-stock (config &key log)
-  (multiple-value-bind (rows price min-ram) (stock-rows config)
+  (multiple-value-bind (rows price min-ram center-count) (stock-rows config)
     (let ((ram (getf config :min-ram-gb)))
       (say "~a on ~a cloud~@[, $~,2f/hour list price~]" (getf config :gpu-id) (getf config :cloud) price)
       (print-table
@@ -45,6 +46,11 @@
              collect (list id region with-ram any
                            (if volumes (format nil "~{~(~a~)~^,~}" volumes) "none")
                            (if gb-price (format nil "~,2f" gb-price) "-"))))
+      (when (> center-count (length rows))
+        (say "~d other datacenter~:p ~:*~[have~;has~:;have~] none right now and ~:*~[are~;is~:;are~] not listed."
+             (- center-count (length rows))))
+      (when rows
+        (say "This is stock at this moment. LOW can be gone a minute later; run oq find --log a few times to see what lasts."))
       (when min-ram
         (say "Smallest matching host has ~d GB of system RAM." min-ram))
       (when (notany (lambda (row) (plusp (availability-rank (third row)))) rows)
