@@ -32,6 +32,10 @@ on 127.0.0.1 only), localhost otherwise."
         (and out (plusp (length out)) (string-right-trim '(#\Newline) out)))
     (error () nil)))
 
+(defun clock ()
+  "Local wall-clock time as HH:MM:SS, for progress lines."
+  (multiple-value-bind (s m h) (get-decoded-time) (format nil "~2,'0d:~2,'0d:~2,'0d" h m s)))
+
 (defun pod-status (pod-id)
   "The pod's status; a pod RunPod no longer knows is TERMINATED."
   (handler-case (jget (get-pod pod-id) "status")
@@ -268,22 +272,55 @@ on 127.0.0.1 only), localhost otherwise."
                               (setf last-line line))))
                         nil))))))
 
+(defun last-request-line (pod-id)
+  "The engine's most recent finished request, shortened, or NIL. Engines log these differently;
+this understands qwengine's and returns NIL for anything else."
+  (let* ((result (ignore-errors
+                  (exec-in-pod pod-id (list "sh" "-c" "grep -a 'request [0-9]* done' /workspace/oq/logs/bootstrap.log | tail -n 1")
+                               :timeout-seconds 10)))
+         (line (and result (jget result "stdout"))))
+    (when (and line (plusp (length line)))
+      (flet ((field (name)
+               (let ((at (search (format nil "~a=" name) line)))
+                 (when at
+                   (let* ((start (+ at (length name) 1))
+                          (end (or (position #\Space line :start start) (length line))))
+                     (string-right-trim '(#\Newline) (subseq line start end)))))))
+        (let ((number (let ((at (search "request " line)))
+                        (and at (parse-integer line :start (+ at 8) :junk-allowed t)))))
+          (when (and number (field "completion"))
+            (format nil "request ~d: ~a tokens in ~a, ~a tok/s, prompt ~a"
+                    number (field "completion") (or (field "total") "?")
+                    (or (field "decode") "?") (or (field "prompt") "?"))))))))
+
 (defun watch-session (pod-id deadline tunnel open-tunnel)
-  "Keep the tunnel up until the pod ends, the window closes, or the user stops us."
-  (loop
-    (sleep 20)
-    (unless (uiop:process-alive-p (funcall tunnel))
-      (say "Tunnel dropped; reconnecting.")
-      (funcall open-tunnel))
-    (let ((status (handler-case (jget (get-pod pod-id) "status")
-                    (api-error (e) (if (= (api-error-status e) 404) "TERMINATED" "UNKNOWN"))
-                    (error () "UNKNOWN"))))
-      (when (member status '("EXITED" "ERROR" "TERMINATED") :test #'string=)
-        (say "The pod is ~a. Ending the session." status)
-        (return)))
-    (when (and deadline (> (get-universal-time) deadline))
-      (say "The session window has ended.")
-      (return))))
+  "Keep the tunnel up until the pod ends, the window closes, or the user stops us.
+The tunnel is checked every few seconds on its own; the slower checks that talk to RunPod
+cannot hold it up."
+  (let ((ticks 0) (last-request nil) (start (get-universal-time)))
+    (loop
+      (sleep 5)
+      (incf ticks)
+      (unless (uiop:process-alive-p (funcall tunnel))
+        (say "~a  tunnel dropped; reconnecting." (clock))
+        (funcall open-tunnel))
+      (when (and deadline (> (get-universal-time) deadline))
+        (say "The session window has ended.")
+        (return))
+      (when (zerop (mod ticks 6))               ; every 30 seconds
+        (let ((status (handler-case (pod-status pod-id)
+                        (error () "UNKNOWN"))))
+          (when (member status '("EXITED" "ERROR" "TERMINATED") :test #'string=)
+            (say "The pod is ~a. Ending the session." status)
+            (return)))
+        (let ((line (last-request-line pod-id)))
+          (when (and line (not (equal line last-request)))
+            (setf last-request line)
+            (say "~a  ~a" (clock) line))))
+      (when (zerop (mod ticks 120))             ; every 10 minutes
+        (say "~a  up ~a~@[, ~a left~]. Ctrl-C ends the session."
+             (clock) (duration-string (- (get-universal-time) start))
+             (and deadline (duration-string (max 0 (- deadline (get-universal-time))))))))))
 
 (defun down ()
   (let ((pods (remove "TERMINATED" (our-pods) :key (lambda (p) (jget p "status")) :test #'string=)))

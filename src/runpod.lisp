@@ -32,10 +32,17 @@ the network. Tests bind it.")
   (if *http*
       (funcall *http* method url headers body)
       (handler-case
-          (multiple-value-bind (response status)
-              (dex:request url :method method :headers headers :content body
-                               :connect-timeout 20 :read-timeout 60 :force-string t)
-            (values response status))
+          ;; A hard limit on top of the socket timeouts: those did not fire on a stalled TLS
+          ;; connection, which froze a running session while its tunnel was down. No pooled
+          ;; connections either, so a dead one is never reused.
+          (sb-ext:with-timeout 90
+            (multiple-value-bind (response status)
+                (dex:request url :method method :headers headers :content body
+                                 :connect-timeout 20 :read-timeout 60 :force-string t
+                                 :keep-alive nil :use-connection-pool nil)
+              (values response status)))
+        (sb-ext:timeout ()
+          (fail "RunPod did not answer within 90 seconds (~a)." url))
         (dex:http-request-failed (e)
           (values (let ((b (dex:response-body e)))
                     (if (stringp b) b (and b (sb-ext:octets-to-string b :external-format :utf-8))))
