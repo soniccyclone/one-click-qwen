@@ -32,6 +32,15 @@ on 127.0.0.1 only), localhost otherwise."
         (and out (plusp (length out)) (string-right-trim '(#\Newline) out)))
     (error () nil)))
 
+(defun pod-status (pod-id)
+  "The pod's status; a pod RunPod no longer knows is TERMINATED."
+  (handler-case (jget (get-pod pod-id) "status")
+    (api-error (e) (if (= (api-error-status e) 404) "TERMINATED" (error e)))))
+
+(defun pod-failure-line (line)
+  "True when LINE is the bootstrap's own report that it has failed."
+  (and line (search "bootstrap: FAILED" line)))
+
 (defun pod-host-key (pod-id)
   "The pod's SSH host key as reported through RunPod's API, or NIL when sshd is not up yet."
   (handler-case
@@ -94,7 +103,9 @@ on 127.0.0.1 only), localhost otherwise."
          (handler-case (funcall thunk)
            (sb-sys:interactive-interrupt ()
              (say "~%Stopping.")))
-      (sb-sys:without-interrupts (funcall cleanup)))))
+      ;; SBCL warns about blocking I/O with interrupts off; that is exactly what is wanted here.
+      (handler-bind ((warning #'muffle-warning))
+        (sb-sys:without-interrupts (funcall cleanup))))))
 
 (defun up (engine-name &key hours yes)
   (let* ((config (let ((config (load-config))) (require-setup config) config))
@@ -190,10 +201,21 @@ on 127.0.0.1 only), localhost otherwise."
                   (or (engine-ready-p port api-key)
                       (progn
                         (when (zerop (mod (incf ticks) 6))
-                          (let ((status (jget (get-pod pod-id) "status")))
+                          (let ((status (pod-status pod-id)))
                             (unless (string= status "RUNNING")
                               (fail "The pod went to ~a while starting. Its log:~%~a"
-                                    status (or (pod-log-tail pod-id 30) "(no log)"))))
+                                    status (or (pod-log-tail pod-id 40)
+                                               "(the pod is gone, so its log cannot be read)"))))
+                          (let ((recent (pod-log-tail pod-id 12)))
+                            (when (pod-failure-line recent)
+                              (let ((hold (uiop:getenvp "OQ_FAIL_HOLD")))
+                                (say "~%The engine failed to start. The end of the pod's log:~%~a"
+                                     (or (pod-log-tail pod-id 40) recent))
+                                (when hold
+                                  (say "~%OQ_FAIL_HOLD is set: the pod stays up, and bills, for up to ~a seconds so it can be inspected. Ctrl-C ends it now."
+                                       hold)
+                                  (loop while (string= (pod-status pod-id) "RUNNING") do (sleep 10))))
+                              (fail "The engine failed to start; see the log above.")))
                           (let ((line (pod-log-tail pod-id)))
                             (when (and line (not (equal line last-line)))
                               (say "  ~a" line)

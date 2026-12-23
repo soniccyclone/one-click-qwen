@@ -38,6 +38,11 @@
                   "OQ_SSH_PUBKEY" public-key
                   "OQ_DEADLINE" (princ-to-string (unix-time deadline))
                   "OQ_IDLE_MINUTES" (princ-to-string idle-minutes)
+                  ;; How long a failed pod stays up for inspection. Longer when debugging:
+                  ;;   OQ_FAIL_HOLD=900 oq up --yes
+                  "OQ_FAIL_HOLD" (or (uiop:getenvp "OQ_FAIL_HOLD") "120")
+                  ;; A stock image does not ask for the CUDA libraries; say so explicitly.
+                  "NVIDIA_DRIVER_CAPABILITIES" "compute,utility"
                   "OQ_BOOTSTRAP_B64" (base64 (read-file (share-file "pod/bootstrap.sh")))
                   "OQ_INSTALL_B64" (base64 (engine-script (getf profile :name) "install.sh"))
                   "OQ_SERVE_B64" (base64 (engine-script (getf profile :name) "serve.sh")))))

@@ -45,11 +45,28 @@ ssh-keygen -A >/dev/null
   || { say "bootstrap: sshd failed to start"; exit 1; }
 say "bootstrap: sshd is up"
 
+# --- what we were given, for the log -------------------------------------------------------
+gpu_report() {
+  nvidia-smi --query-gpu=name,driver_version,memory.total,memory.used --format=csv,noheader 2>&1 | sed 's/^/gpu: /'
+  nvidia-smi 2>&1 | grep -o 'CUDA Version: [0-9.]*' | sed 's/^/gpu: driver supports /'
+  env | grep -E '^(NVIDIA_|CUDA_)' | sed 's/^/gpu: env /'
+  echo "gpu: libcuda copies visible: $(ldconfig -p 2>/dev/null | grep -c 'libcuda\.so')"
+}
+# A failure holds the pod briefly so the log can be read (and, with a longer hold, the pod
+# inspected) before it deletes itself.
+fail_and_hold() {
+  say "bootstrap: FAILED: $*"
+  gpu_report
+  say "bootstrap: holding the pod for ${OQ_FAIL_HOLD:-120}s before it ends"
+  sleep "${OQ_FAIL_HOLD:-120}"
+  exit 1
+}
+gpu_report
+
 # --- the engine ---------------------------------------------------------------------------
 say "bootstrap: installing $OQ_ENGINE (reuses what is already on the volume)"
 if ! bash /opt/oq/install.sh; then
-  say "bootstrap: install failed"
-  exit 1
+  fail_and_hold "install failed"
 fi
 say "bootstrap: starting the model server"
 bash /opt/oq/serve.sh &
@@ -61,8 +78,7 @@ while sleep 20; do
   now=$(date +%s)
   if ! kill -0 "$server" 2>/dev/null; then
     wait "$server"; code=$?
-    say "bootstrap: the model server exited with code $code; ending the pod"
-    exit 1
+    fail_and_hold "the model server exited with code $code"
   fi
   if [ "$now" -ge "$OQ_DEADLINE" ]; then
     say "bootstrap: the session window is over; ending the pod"
