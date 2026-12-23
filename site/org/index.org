@@ -1,18 +1,15 @@
 #+OPTIONS: toc:nil num:nil ^:nil author:nil date:nil
 #+SETUPFILE: ../theme/bigblow.setup
-# The front page has two short tabs; the theme's floating "In this section" box only covers the title.
+# The theme's floating "In this section" box covers the page title; the tabs and headings are enough.
 #+HTML_HEAD: <style>#minitoc{display:none}</style>
 
 # Each top-level heading is a tab. The first is the repo's README.org, pulled in
-# as is (build.sh only fixes its image paths), so the front page and the README can
-# never disagree.
-# assets/under-construction.gif: "Under construction graphic.gif" from Wikimedia
-# Commons, released into the public domain by its author.
+# as is, so the front page and the README can never disagree.
 * Home
 :PROPERTIES:
 :CUSTOM_ID: home
 :END:
-#+INCLUDE: "readme.inc" :minlevel 2
+#+INCLUDE: "../../README.org" :minlevel 2
 
 * Plans
 :PROPERTIES:

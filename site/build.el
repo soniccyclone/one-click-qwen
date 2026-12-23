@@ -8,10 +8,7 @@
       org-html-validation-link nil
       org-export-with-broken-links 'mark)
 (setq org-publish-project-alist
-;; images need the attachment publisher, org files the html one
       '(("pages" :base-directory "./org" :base-extension "org" :recursive t
          :publishing-directory "./www" :publishing-function org-html-publish-to-html)
-        ("assets" :base-directory "./org" :base-extension "gif\\|png\\|svg" :recursive t
-         :publishing-directory "./www" :publishing-function org-publish-attachment)
-        ("site" :components ("pages" "assets"))))
+        ("site" :components ("pages"))))
 (org-publish-all t)

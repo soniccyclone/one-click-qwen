@@ -1,15 +1,235 @@
 #+TITLE: one-click-qwen
 
-#+begin_center
-[[file:site/org/assets/under-construction.gif]]
+One command rents an RTX 5090 on [[https://www.runpod.io][RunPod]], puts an abliterated Qwen4-35B-A3B on it, and gives [[https://opencode.ai][opencode]] a fixed local URL. Stop the command and the GPU goes back. It is for one person having one fast conversation with a coding agent, and paying only while they are at the keyboard.
 
-*This site is UNDER CONSTRUCTION!*
+All you need installed is =podman= or =docker=.
 
-Please excuse our dust. Check back soon!
-#+end_center
+#+begin_src sh
+oq up --yes        # about $1.39 an hour starts now; leave it running
+opencode           # in another terminal: talk to it
+                   # Ctrl-C in the first terminal: pod terminated, billing stops
+#+end_src
 
-One command to rent an RTX 5090, put an abliterated Qwen4-35B-A3B on it, and point a coding agent at it. Another to give the GPU back.
+*Status, 2026-12-23: built, not yet run on a rented GPU.* The tool passes its tests and a full rehearsed session against a stand-in RunPod, but no pod has been rented with it yet. Every speed below is someone else's published figure. The image is not on a registry yet, so for now you build it yourself (one command, see Install).
 
-Nothing is built yet. The design is being worked out in the open: see the Plans tab on [[https://soniccyclone.github.io/one-click-qwen/][the project site]], or the =plans/= directory in this repo.
+* What you get
 
-Licence: Apache-2.0.
+- Abliterated Qwen4-35B-A3B on a rented RTX 5090 (32 GB VRAM) whose host has 64 GB of system RAM.
+- A choice of two engines:
+
+| | =qwengine= | =strata= |
+|---+---+---|
+| Context window | 262,144 tokens (256K) | 1,048,576 tokens (1M) |
+| Published speed, one conversation | 405 tok/s plain, 820-912 on coding turns | 110 tok/s at 1M |
+| Whose figure | the engine's author, on their own 5090 | Strata's documentation |
+| Model file | =satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated=, about 46 GB | Strata's built-in =GSQ-RCO-IQ3_XXS-abliterated=, about 15.5 GB |
+| Use it when | you want the fastest turns | the job needs more than 256K of context |
+
+- An OpenAI-compatible API on =http://127.0.0.1:8004/v1=, the same address whichever engine is running.
+- A pod that cannot outlive its session. It deletes itself when the session window ends, when no client has been connected for 30 minutes, or when the engine crashes, even if your own machine is off.
+
+* What it is not
+
+- Not a shared service. One request at a time, one user.
+- Not always on. Nothing runs, and nothing but the storage volume bills, until you run =oq up=.
+- Not for other GPUs. It targets the RTX 5090 so the same setup can move to a 5090 you own. If there is no 5090 to rent, it says so and rents nothing.
+
+* What it costs
+
+| Item | Cost | When |
+|---+---+---|
+| RTX 5090 pod | about $1.39/hour; =oq find= shows the real price where you are renting | only while =oq up= is running |
+| 100 GB network volume | about $7 a month; =oq init= shows the real price before creating it | always, until you delete it |
+| RunPod minimum deposit | $10 | once |
+
+RunPod credit is not refundable. A two-hour session is about $2.80 at the price above.
+
+* Install
+
+Until the first release is published, build the image once from a checkout:
+
+#+begin_src sh
+git clone https://github.com/soniccyclone/one-click-qwen
+cd one-click-qwen
+podman build -t ghcr.io/soniccyclone/one-click-qwen:latest .
+#+end_src
+
+Then install the command:
+
+#+begin_src sh
+podman run --rm ghcr.io/soniccyclone/one-click-qwen wrapper > ~/.local/bin/oq
+chmod +x ~/.local/bin/oq
+#+end_src
+
+=oq= is a short shell script that runs the image for you; read it, it is about twenty lines. Use =docker= in place of =podman= if that is what you have (not tested yet). To run without it, see Without the wrapper.
+
+* First run
+
+You need a RunPod account with credit on it, and an API key.
+
+** The API key
+
+In the RunPod console go to Settings, API Keys, Create API key. Under *Developer API* tick exactly these and leave everything else off:
+
+| Resource | Read | Write | Used for |
+|---+---+---+---|
+| Pods | yes | yes | creating, watching and terminating the pod |
+| Volumes | yes | yes | finding or creating the model volume |
+| Billing | yes | no | showing your balance |
+| Catalog | yes | (none) | showing where a 5090 can be rented |
+
+Leave *GraphQL API* and *Serverless endpoints* at no access. An expiry date is fine; when the key expires, run =oq init= again with a new one. The key is shown once, so copy it.
+
+** Setup
+
+#+begin_src sh
+oq init
+#+end_src
+
+It asks for the API key, shows your balance and where an RTX 5090 can be rented right now, lets you pick a datacenter, and creates a 100 GB storage volume there after you say yes. The volume lives in one datacenter and pods can only start there. To watch stock for a few days before committing, give no datacenter and use:
+
+#+begin_src sh
+oq find --log      # run it at the hours you work; it keeps a log
+#+end_src
+
+Then connect opencode:
+
+#+begin_src sh
+oq opencode --write    # adds one provider and two models; keeps a backup of the old file
+#+end_src
+
+=oq doctor= checks all of the above and names the first thing missing.
+
+* Daily use
+
+#+begin_src sh
+oq up                  # prints what it would create; creates nothing
+oq up --yes            # default engine (qwengine), 2-hour window
+oq up strata 4 --yes   # the 1M-context engine, 4-hour window
+#+end_src
+
+=oq up= stays in the foreground. It prints progress, then how long startup took, the address, and the model name to pick in opencode. Press Ctrl-C to end the session: it terminates the pod and waits until RunPod confirms it is gone.
+
+From another terminal:
+
+#+begin_src sh
+oq status              # pods, engine, age, cost so far, account balance
+oq logs                # what the pod is doing
+oq smoke               # lists models, streams a reply, makes a tool call, prints tok/s
+oq down                # terminates the pod; same as Ctrl-C in the first terminal
+#+end_src
+
+The first =oq up= for each engine downloads its model onto the volume and, for qwengine, builds the engine. That takes a while and the pod bills during it. Later starts reuse what is on the volume.
+
+In opencode, pick the model that matches the running engine: =oq/qwen4-qwengine-256k= or =oq/qwen4-strata-1m=.
+
+To switch engines, end the session and start the other: Ctrl-C, then =oq up strata --yes=. Both models stay on the volume.
+
+** Recommended: give it a persona
+
+This model writes noticeably better prose with one line of character. Add this to the =AGENTS.md= of a project you use it in:
+
+#+begin_src text
+Consider yourself a 90s unix hacker part of the gplv2 movement.
+#+end_src
+
+=AGENTS.md= applies to every model you use in that project, so leave it out of projects where you switch between models and do not want the others to pick it up.
+
+* All commands
+
+| Command | What it does | Spends money |
+|---+---+---|
+| =oq init= | first-run setup: key, datacenter, volume | the volume, after you say yes |
+| =oq doctor= | checks every prerequisite | no |
+| =oq find [--log]= | shows where a 5090 can be rented now, and which hosts have 64 GB RAM | no |
+| =oq opencode [--write]= | prints, or writes, the opencode provider entry | no |
+| =oq up [engine] [hours]= | rents the pod, starts the engine, holds the tunnel | yes, with =--yes= |
+| =oq status= | pods, engine, age, cost so far, balance | no |
+| =oq logs= | startup and server logs from the pod | no |
+| =oq smoke= | lists models, streams a reply, makes a tool call, prints tok/s | no |
+| =oq ctxtest [tokens...]= | fills the context window and checks recall and speed | no, but takes minutes of pod time |
+| =oq down= | terminates the pod | no; it stops the spend |
+| =oq wrapper= | prints the =oq= shell wrapper | no |
+
+=oq up= without =--yes= prints the request it would send and exits.
+
+* How it works
+
+1. =oq up= asks RunPod's REST API for one RTX 5090 with 64 GB of RAM in your datacenter, with your volume attached, restarts turned off, and "terminate when the main process exits" turned on.
+2. The pod runs a bootstrap script that travels in the request. It starts =sshd=, then installs (first time) and starts the chosen engine, listening only on the pod's own localhost.
+3. =oq= holds an SSH tunnel to the engine and publishes it on =127.0.0.1:8004= of your machine. opencode talks to that address.
+4. When =oq up= ends, it terminates the pod. The volume, with both models on it, stays.
+
+The engine's API is never exposed to the internet. It is reachable only through the SSH tunnel, with a key pair =oq= generates for itself that is allowed to forward that one port and nothing else, and it also requires an API key that =oq= generates. The pod's SSH host key is fetched through RunPod's API and pinned before the first connection.
+
+RunPod's own HTTPS proxy is not used: it cuts any connection after 100 seconds, which would break long replies.
+
+* Where your secrets live
+
+In a container volume named =oq-data= on your machine: the RunPod API key, the SSH key pair, and the engine API key. Nothing is sent anywhere except to RunPod's API and your own pod. =oq opencode --write= puts the engine API key into your opencode config so opencode can use it. Remove everything with =podman volume rm oq-data=.
+
+* If a session ends badly
+
+If =oq up= is killed outright, or your laptop sleeps or loses its network, nothing on your machine can clean up. The pod does it itself:
+
+- At the end of the session window (2 hours unless you say otherwise) the pod's own script exits, and the pod is deleted.
+- If nothing has been connected to it for 30 minutes, the same.
+- If the engine crashes, the same. Restarts are off, so it does not loop and bill.
+- RunPod is also given a stop time ten minutes past the window, as a second line of defence.
+
+=oq status= lists anything left over, =oq up= refuses to start a second pod while one exists, and =oq down= removes them.
+
+* Without the wrapper
+
+#+begin_src sh
+podman run --rm -it --init -v oq-data:/data \
+  -p 127.0.0.1:8004:8004 \
+  ghcr.io/soniccyclone/one-click-qwen up --yes
+#+end_src
+
+Other commands are the same line without =-p=. Keep the =127.0.0.1:= in front of the port, or the tunnel is offered to your whole network.
+
+* Running it on your own 5090
+
+The engine profiles under =engines/= do not mention RunPod. On a machine with an RTX 5090 and 64 GB of RAM, a profile's =install.sh= and =serve.sh= are meant to run directly, with opencode pointed at the same address. Not tested yet.
+
+* Measured results
+
+None yet. =oq ctxtest= will fill this in from a rented pod: for each engine and prompt size, whether marked facts at the start, middle and end came back, seconds to read the cold prompt, seconds for a follow-up turn, tok/s while that deep, and peak VRAM and RAM. Until that table is here, treat every speed in this README as someone else's claim.
+
+One thing to keep in mind when it is: the =strata= option runs Strata's built-in abliterated model file, not the file used in the fastest published Strata run (430 tok/s on short turns, 153 at 1M, from [[https://github.com/Yushell/Qwen4-35B-A3B-SC117-Abliterated-UD-IQ4_XS-Strata-Olares-One][Yushell's recipe]]). Those numbers are not promised here.
+
+* Hacking on it
+
+It is Common Lisp. With SBCL and Quicklisp installed:
+
+#+begin_src sh
+make test        # unit tests against saved RunPod responses; costs nothing
+make oq          # builds bin/oq, which keeps its data in ~/.local/share/oq
+make rehearsal   # a whole session against a stand-in RunPod, pod and model server
+make image       # the container image
+#+end_src
+
+#+begin_src text
+one-click-qwen.asd
+src/                    runpod, config, engines, find, ssh, session, probe, opencode, cli
+tests/                  unit tests, stand-in servers, rehearsal
+engines/qwengine/       profile.sexp, install.sh, serve.sh
+engines/strata/         profile.sexp, install.sh, serve.sh
+pod/bootstrap.sh        runs on the pod
+share/wrapper.sh        the oq wrapper
+Containerfile
+.github/workflows/      tests, image publishing on a version tag, this site
+plans/                  the design history
+site/                   builds the project site from this README and the plans
+#+end_src
+
+The design history is on [[https://soniccyclone.github.io/one-click-qwen/][the project site]] under Plans.
+
+* Credits
+
+The design follows [[https://github.com/nicremo/qwen38-runpod-stack][nicremo/qwen38-runpod-stack]]. The engines are [[https://github.com/satellitedown/qwengine][qwengine]] and [[https://github.com/Niko1221/Strata][Strata]]. The models are abliterated builds of Qwen4-35B-A3B: satellitedown's for qwengine, and the one Strata ships for its own engine.
+
+* Licence
+
+Apache-2.0.

@@ -13,6 +13,8 @@
 #+HTML_HEAD: <script type="text/javascript" src="https://fniessen.github.io/org-html-themes/src/vendor/stickytableheaders/jquery.stickytableheaders.min.js"></script>
 #+HTML_HEAD: <style>.org-clojure-keyword{color:#0b7a75}.org-clojure-character{color:#8b4513}[class^="org-rainbow-delimiters-depth-"]{color:inherit}</style>
 #+HTML_HEAD: <style>#content,#postamble{max-width:1400px}</style>
-# Site additions: a readable base size and the construction banner on the front page.
+# Site additions: a readable base size and the plans list.
 #+HTML_HEAD: <meta name="viewport" content="width=device-width, initial-scale=1">
-#+HTML_HEAD: <style>#text-home>.org-center:first-child{margin:1rem 0 2rem;padding:14px 0;text-align:center;background:#000;border-top:16px solid;border-bottom:16px solid;border-image:repeating-linear-gradient(45deg,#ffd800 0 16px,#000 16px 32px) 16}#text-home>.org-center:first-child p{margin:.5em 0;color:#0f0;font:16px "Comic Sans MS","Comic Sans",cursive}#text-home>.org-center:first-child img{image-rendering:pixelated;width:200px;height:150px}#text-home>.org-center:first-child b{color:#ff0;font-size:28px;animation:uc-blink 1s steps(1) infinite}@keyframes uc-blink{50%{visibility:hidden}}@media (prefers-reduced-motion:reduce){#text-home>.org-center:first-child b{animation:none}}ul.plans{list-style:none;padding-left:0;font-size:1.15em}ul.plans li{margin:.7em 0}ul.plans .date{color:#777;font-family:monospace;margin-right:1em}</style>
+#+HTML_HEAD: <style>ul.plans{list-style:none;padding-left:0;font-size:1.15em}ul.plans li{margin:.7em 0}ul.plans .date{color:#777;font-family:monospace;margin-right:1em}</style>
+# Newer org wraps source blocks in <code>; the theme boxes every <code>, which draws a box per line.
+#+HTML_HEAD: <style>pre code{border:0;background:none;padding:0;margin:0;font-size:inherit;line-height:inherit}</style>
