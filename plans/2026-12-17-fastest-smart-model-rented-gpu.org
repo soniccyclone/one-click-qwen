@@ -459,7 +459,7 @@ Apache-2.0.
 - *Running a bootstrap inside Strata's image is untested.* The image tag exists and its entrypoint is known (=/opt/strata/entrypoint.sh run=, data in =/data=); the bootstrap installs =sshd= itself. Whether RunPod accepts the entrypoint override is checked on the first real pod. The fallback is the stock image plus Strata's source install.
 - *Strata is about half the speed of qwengine's claims on short turns, and slows as the window fills* (430 tok/s short, 153 at 1M deep). That is the trade the two options exist to let the user judge.
 - *The two options use different abliterated builds,* so a difference in answers may be the model file, not the engine.
-- *The Strata option does not use the recipe that was measured.* Yushell's numbers (430 tok/s short, 153 at 1M) are for a UD-IQ4_XS file with a custom-built table. The tool uses Strata's built-in abliterated build, a smaller IQ3_XXS file (15.5 GB), because it is one setting instead of a custom build step. It should be at least as fast and fit more easily, and may be less smart. Strata's own docs give 110 tok/s at 1M for its built-in setup. The Yushell recipe is Apache-2.0, so switching to it later is allowed.
+- *The Strata option does not use the recipe that was measured* (tracked under Deferred, "To revisit"). Yushell's numbers (430 tok/s short, 153 at 1M) are for a UD-IQ4_XS file with a custom-built table. The tool uses Strata's built-in abliterated build, a smaller IQ3_XXS file (15.5 GB), because it is one setting instead of a custom build step. It should be at least as fast and fit more easily, and may be less smart. Strata's own docs give 110 tok/s at 1M for its built-in setup. The Yushell recipe is Apache-2.0, so switching to it later is allowed.
 - *The REST create page was partly read through a summary*, so field names are confirmed against the live API with a dry-run request before anything depends on them.
 - *Both engines move fast* (qwengine pushed 2026-12-20, Strata released 2026-12-21). Commits, image tags and model revisions are pinned; updating is a deliberate edit.
 - *Both abliterated checkpoints' quality figures are their authors' own.*
@@ -503,7 +503,23 @@ Parked on 2026-12-21 at the user's direction. None of this is being built now; i
 - Hosted Kimi K3.1 Pro as a second opinion.
 - Other rental providers.
 
-The sections below are the earlier plan, unchanged apart from being moved here.
+The "Earlier" sections below are the earlier plan, unchanged apart from being moved here.
+
+** To revisit: the Strata option does not run the model the prior art measured
+Added 2026-12-23 at the user's direction. *If Strata's results disappoint, check this before blaming the engine or the GPU.*
+
+| | Prior art (Yushell recipe) | What =oq up strata= runs today |
+|-
+| Model file | SC117 abliterated UD-IQ4_XS, 20.52 GB plus an 11.52 GB custom-built table | Strata's built-in =GSQ-RCO-IQ3_XXS-abliterated=, 15.54 GB |
+| Quantisation | about 4 bits | about 3 bits: heavier, so possibly less smart |
+| Strata version | 0.1.77 | 0.2.38 |
+| Speed the numbers come from | 430 tok/s short, 198 at 635K deep, 153 at 1M deep | none for this file; Strata's docs say 110 tok/s at 1M for the built-in setup |
+| Recall the numbers come from | a fact returned from 1,012,493 tokens deep | Strata's docs: 1,035,830 tokens deep |
+
+- *Why it was built this way:* the built-in file is one setting; the Yushell file needs a custom build step on the pod.
+- *What this means:* every Strata expectation in this plan (speed, recall, 43.7 GiB of host RAM) was measured on a different file. Speed, memory and answer quality may all come out different.
+- *To come back to:* after the first real =oq ctxtest strata=, compare against the table. If it is slower or noticeably dumber, add the Yushell recipe as a second Strata profile (its licence is Apache-2.0) and measure both.
+- *qwengine is not affected:* it runs the same pinned model its author's speeds were measured on.
 
 ** Earlier goal
 Get one interactive conversation answering as fast as possible from an uncensored open model that is smart enough for planning technology projects, on a GPU rented only while in use, and know what that costs per hour. The earlier answer assumed Qwen3.8 Flash-Next on one RTX PRO 6000. Research for this plan shows the *model* choice moves speed by 3-4x and the GPU choice barely moves it, so the plan is a model-agnostic launcher plus a short paid bake-off of three candidates, with the user judging which is smart enough.
