@@ -107,62 +107,92 @@ on 127.0.0.1 only), localhost otherwise."
       (handler-bind ((warning #'muffle-warning))
         (sb-sys:without-interrupts (funcall cleanup))))))
 
-(defun up (engine-name &key hours yes)
+(defun wait-for-stock (config)
+  "Block until the catalog shows the GPU in our datacenter. Ctrl-C gives up."
+  (let ((tries 0))
+    (loop
+      (let ((stock (handler-case (datacenter-stock config (getf config :datacenter))
+                     (api-error (e) (say "  (could not check stock: ~a)" e) "NONE"))))
+        (unless (string= stock "NONE")
+          (return stock)))
+      (when (zerop (mod tries 20))
+        (say "~a  no ~a in ~a yet; checking every 15 seconds. Ctrl-C to give up."
+             (subseq (rfc3339 (get-universal-time)) 11 19) (getf config :gpu-id) (getf config :datacenter)))
+      (incf tries)
+      (sleep 15))))
+
+(defun create-pod-waiting (make-body config wait)
+  "Create the pod. With WAIT, keep trying while RunPod has no stock or refuses for capacity."
+  (loop
+    (let ((stock (if wait
+                     (wait-for-stock config)
+                     (datacenter-stock config (getf config :datacenter)))))
+      (when (string= stock "NONE")
+        (say "No ~a with ~d GB of RAM in ~a right now. Nothing was created. Current stock:~%"
+             (getf config :gpu-id) (getf config :min-ram-gb) (getf config :datacenter))
+        (print-stock config)
+        (fail "Try again later, wait for one with: oq up --wait --yes   or choose another datacenter with: oq init")))
+    (handler-case (return (create-pod (funcall make-body)))
+      (api-error (e)
+        (cond ((and wait (not (member (api-error-status e) '(401 402 403))))
+               (say "  RunPod would not create it (~a); still waiting." e)
+               (sleep 15))
+              (t (when (= (api-error-status e) 400)
+                   (say "RunPod refused the pod. If this is a capacity problem, current stock is:~%")
+                   (ignore-errors (print-stock config)))
+                 (error e)))))))
+
+(defun up (engine-name &key hours yes wait debug)
   (let* ((config (let ((config (load-config))) (require-setup config) config))
          (profile (load-engine (or engine-name (getf config :engine))))
          (hours (or hours (getf config :window-hours)))
          (port (getf config :local-port))
          (api-key (engine-api-key))
          (public-key (ensure-ssh-key))
-         (now (get-universal-time))
-         (body (pod-request profile config :api-key api-key :public-key public-key
-                                           :now now :hours hours)))
-    (unless yes
-      (say "This would create the following pod. Nothing has been created.~%")
-      (say "~a~%" (to-json (redact-request body) :pretty t))
-      (say "Engine ~a, context ~:d tokens, for up to ~a hours in ~a."
-           (getf profile :name) (getf profile :context) hours (getf config :datacenter))
-      (say "Add --yes to create it and start paying for it.")
-      (return-from up nil))
-    (refuse-if-pod-exists)
-    (let ((stock (datacenter-stock config (getf config :datacenter))))
-      (when (string= stock "NONE")
-        (say "No ~a with ~d GB of RAM in ~a right now. Nothing was created. Current stock:~%"
-             (getf config :gpu-id) (getf config :min-ram-gb) (getf config :datacenter))
-        (print-stock config)
-        (fail "Try again later, or choose another datacenter with: oq init")))
-    (let* ((start (get-internal-real-time))
-           (pod (handler-case (create-pod body)
-                  (api-error (e)
-                    (when (= (api-error-status e) 400)
-                      (say "RunPod refused the pod. If this is a capacity problem, current stock is:~%")
-                      (ignore-errors (print-stock config)))
-                    (error e))))
-           (pod-id (jget pod "id"))
-           (tunnel nil))
-      (write-state (list :pod-id pod-id :engine (getf profile :name) :created now
-                         :deadline (+ now (round (* hours 3600)))))
-      (say "Pod ~a created at $~,2f/hour. It ends itself after ~a hours whatever happens here."
-           pod-id (or (jget pod "cost") 0) hours)
-      (call-with-interrupts
-       (lambda ()
-         (multiple-value-bind (host ssh-port) (wait-for-ssh pod-id)
-           (let ((strict (trust-pod-host-key pod-id host ssh-port)))
-             (flet ((open-tunnel ()
-                      (setf tunnel (start-tunnel host ssh-port port (engine-port)
-                                                 :bind (bind-address) :strict strict))))
-               (open-tunnel)
-               (wait-for-engine pod-id port api-key (lambda () tunnel) #'open-tunnel)
-               (say "~%Ready in ~a. Engine ~a, context ~:d tokens."
-                    (duration-string (elapsed-since start)) (getf profile :name) (getf profile :context))
-               (say "API: ~a   model in opencode: oq/~a" (local-url port "/v1") (opencode-model-id profile))
-               (say "Press Ctrl-C to end the session and terminate the pod.")
-               (watch-session pod-id (getf (read-state) :deadline) (lambda () tunnel) #'open-tunnel)))))
-       (lambda ()
-         (stop-tunnel tunnel)
-         (handler-case (terminate-and-confirm pod-id)
-           (error (e)
-             (say "Could not confirm the pod is terminated: ~a~%Run: oq down" e))))))))
+         (now (get-universal-time)))
+    (flet ((make-body ()
+             ;; Built at the moment of creation, so time spent waiting for stock is not
+             ;; taken out of the session window.
+             (setf now (get-universal-time))
+             (pod-request profile config :api-key api-key :public-key public-key
+                                         :now now :hours hours :debug debug)))
+      (unless yes
+        (say "This would create the following pod. Nothing has been created.~%")
+        (say "~a~%" (to-json (redact-request (make-body)) :pretty t))
+        (say "Engine ~a, context ~:d tokens, for up to ~a hours in ~a."
+             (getf profile :name) (getf profile :context) hours (getf config :datacenter))
+        (say "Add --yes to create it and start paying for it.")
+        (return-from up nil))
+      (refuse-if-pod-exists)
+      (let* ((pod (create-pod-waiting #'make-body config wait))
+             (start (get-internal-real-time))
+             (pod-id (jget pod "id"))
+             (tunnel nil))
+        (write-state (list :pod-id pod-id :engine (getf profile :name) :created now
+                           :deadline (+ now (round (* hours 3600)))))
+        (say "Pod ~a created at $~,2f/hour. It ends itself after ~a hours whatever happens here."
+             pod-id (or (jget pod "cost") 0) hours)
+        (when debug
+          (say "Debug: if the engine fails, the pod is kept (and bills) until the session ends or you press Ctrl-C."))
+        (call-with-interrupts
+         (lambda ()
+           (multiple-value-bind (host ssh-port) (wait-for-ssh pod-id)
+             (let ((strict (trust-pod-host-key pod-id host ssh-port)))
+               (flet ((open-tunnel ()
+                        (setf tunnel (start-tunnel host ssh-port port (engine-port)
+                                                   :bind (bind-address) :strict strict))))
+                 (open-tunnel)
+                 (wait-for-engine pod-id port api-key (lambda () tunnel) #'open-tunnel :debug debug)
+                 (say "~%Ready in ~a. Engine ~a, context ~:d tokens."
+                      (duration-string (elapsed-since start)) (getf profile :name) (getf profile :context))
+                 (say "API: ~a   model in opencode: oq/~a" (local-url port "/v1") (opencode-model-id profile))
+                 (say "Press Ctrl-C to end the session and terminate the pod.")
+                 (watch-session pod-id (getf (read-state) :deadline) (lambda () tunnel) #'open-tunnel)))))
+         (lambda ()
+           (stop-tunnel tunnel)
+           (handler-case (terminate-and-confirm pod-id)
+             (error (e)
+               (say "Could not confirm the pod is terminated: ~a~%Run: oq down" e)))))))))
 
 (defun wait-for-ssh (pod-id)
   (say "Waiting for the pod to start ...")
@@ -191,9 +221,9 @@ on 127.0.0.1 only), localhost otherwise."
           (t (say "Could not read the pod's host key through RunPod; connecting without pinning it.")
              nil))))
 
-(defun wait-for-engine (pod-id port api-key tunnel open-tunnel)
+(defun wait-for-engine (pod-id port api-key tunnel open-tunnel &key debug)
   (say "Waiting for the model server (the first run downloads the model) ...")
-  (let ((last-line nil) (ticks 0))
+  (let ((last-line nil) (ticks 0) (reported nil))
     (wait-until "the model server" (* 3 3600) 5
                 (lambda ()
                   (unless (uiop:process-alive-p (funcall tunnel))
@@ -206,16 +236,23 @@ on 127.0.0.1 only), localhost otherwise."
                               (fail "The pod went to ~a while starting. Its log:~%~a"
                                     status (or (pod-log-tail pod-id 40)
                                                "(the pod is gone, so its log cannot be read)"))))
-                          (let ((recent (pod-log-tail pod-id 12)))
-                            (when (pod-failure-line recent)
-                              (let ((hold (uiop:getenvp "OQ_FAIL_HOLD")))
-                                (say "~%The engine failed to start. The end of the pod's log:~%~a"
-                                     (or (pod-log-tail pod-id 40) recent))
-                                (when hold
-                                  (say "~%OQ_FAIL_HOLD is set: the pod stays up, and bills, for up to ~a seconds so it can be inspected. Ctrl-C ends it now."
-                                       hold)
-                                  (loop while (string= (pod-status pod-id) "RUNNING") do (sleep 10))))
-                              (fail "The engine failed to start; see the log above.")))
+                          (let* ((recent (pod-log-tail pod-id 12))
+                                 (failure (and (pod-failure-line recent)
+                                               ;; the line itself, timestamp included, so a
+                                               ;; second failure after a retry is a new one
+                                               (find-if #'pod-failure-line
+                                                        (uiop:split-string recent :separator '(#\Newline))
+                                                        :from-end t))))
+                            (when (and failure (not (equal failure reported)))
+                              (setf reported failure)
+                              (say "~%The engine failed to start. The end of the pod's log:~%~a"
+                                   (or (pod-log-tail pod-id 40) recent))
+                              (unless debug
+                                (fail "The engine failed to start; see the log above. To keep the pod next time: oq up --debug --yes"))
+                              (say "~%Debug: the pod is still up and still billing. From another terminal:")
+                              (say "  oq exec <command>   run something in the pod")
+                              (say "  oq retry            send the engine scripts again and restart the engine")
+                              (say "Ctrl-C here ends the pod.~%")))
                           (let ((line (pod-log-tail pod-id)))
                             (when (and line (not (equal line last-line)))
                               (say "  ~a" line)
@@ -277,3 +314,45 @@ on 127.0.0.1 only), localhost otherwise."
                     (jget (first (our-pods)) "id")
                     (fail "No pod is running."))))
     (say "~a" (or (pod-log-tail pod-id lines) "(the pod has no log yet)"))))
+
+;;; Working inside a pod that is already up
+
+(defun current-pod-id ()
+  (or (getf (read-state) :pod-id)
+      (jget (first (our-pods)) "id")
+      (fail "No pod is running.")))
+
+(defun pod-exec (arguments &key (timeout 25))
+  "Run a command in the pod and print what it printed. One argument is run through sh -c."
+  (unless arguments (fail "Give a command, for example: oq exec nvidia-smi"))
+  (let* ((command (if (rest arguments) arguments (list "sh" "-c" (first arguments))))
+         (result (exec-in-pod (current-pod-id) command :timeout-seconds timeout))
+         (out (jget result "stdout")) (err (jget result "stderr")))
+    (when (plusp (length out)) (write-string out) (fresh-line))
+    (when (plusp (length err)) (write-string err *error-output*) (fresh-line *error-output*))
+    (when (jget result "timedOut")
+      (say "(stopped after ~d seconds, RunPod's limit for one command; start long jobs with nohup ... &)" timeout))
+    (eql (jget result "exitCode") 0)))
+
+(defun send-file-to-pod (pod-id text path)
+  "Write TEXT to PATH in the pod, in pieces small enough for RunPod's exec call."
+  (let ((encoded (base64 text)) (part (format nil "~a.b64" path)))
+    (exec-in-pod pod-id (list "rm" "-f" part))
+    (loop for start from 0 below (length encoded) by 3000
+          do (exec-in-pod pod-id (list "sh" "-c" "printf %s \"$1\" >> \"$2\"" "sh"
+                                       (subseq encoded start (min (length encoded) (+ start 3000)))
+                                       part)))
+    (let ((result (exec-in-pod pod-id (list "sh" "-c" "base64 -d \"$1\" > \"$2\" && rm -f \"$1\"" "sh" part path))))
+      (unless (eql (jget result "exitCode") 0)
+        (fail "Could not write ~a in the pod: ~a" path (jget result "stderr"))))))
+
+(defun retry ()
+  "Send this machine's copy of the engine scripts to the pod and restart the engine there."
+  (let* ((pod-id (current-pod-id))
+         (engine (or (getf (read-state) :engine) (fail "No session on record; cannot tell which engine to restart."))))
+    (send-file-to-pod pod-id (engine-script engine "install.sh") "/opt/oq/install.sh")
+    (send-file-to-pod pod-id (engine-script engine "serve.sh") "/opt/oq/serve.sh")
+    (exec-in-pod pod-id (list "touch" "/opt/oq/retry"))
+    (say "Sent install.sh and serve.sh for ~a and asked the pod to restart the engine." engine)
+    (say "Watch it in the oq up terminal, or with: oq logs")
+    (say "Settings from profile.sexp are fixed when the pod is created; to try a different one, export it in serve.sh.")))

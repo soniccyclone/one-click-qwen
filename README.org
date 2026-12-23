@@ -106,6 +106,7 @@ oq opencode --write    # adds one provider and two models; keeps a backup of the
 oq up                  # prints what it would create; creates nothing
 oq up --yes            # default engine (qwengine), 2-hour window
 oq up strata 4 --yes   # the 1M-context engine, 4-hour window
+oq up --wait --yes     # no 5090 free right now? keep trying until there is one
 #+end_src
 
 =oq up= stays in the foreground. It prints progress, then how long startup took, the address, and the model name to pick in opencode. Press Ctrl-C to end the session: it terminates the pod and waits until RunPod confirms it is gone.
@@ -143,7 +144,9 @@ Consider yourself a 90s unix hacker part of the gplv2 movement.
 | =oq doctor= | checks every prerequisite | no |
 | =oq find [--log]= | shows where a 5090 can be rented now, and which hosts have 64 GB RAM | no |
 | =oq opencode [--write]= | prints, or writes, the opencode provider entry | no |
-| =oq up [engine] [hours]= | rents the pod, starts the engine, holds the tunnel | yes, with =--yes= |
+| =oq up [engine] [hours]= | rents the pod, starts the engine, holds the tunnel. =--wait= keeps trying until a GPU is free; =--debug= keeps the pod if the engine fails | yes, with =--yes= |
+| =oq exec <command>= | runs a command in the pod | no |
+| =oq retry= | sends the engine scripts to the pod again and restarts the engine | no |
 | =oq status= | pods, engine, age, cost so far, balance | no |
 | =oq logs= | startup and server logs from the pod | no |
 | =oq smoke= | lists models, streams a reply, makes a tool call, prints tok/s | no |
@@ -178,6 +181,18 @@ If =oq up= is killed outright, or your laptop sleeps or loses its network, nothi
 - RunPod is also given a stop time ten minutes past the window, as a second line of defence.
 
 =oq status= lists anything left over, =oq up= refuses to start a second pod while one exists, and =oq down= removes them.
+
+** When the engine will not start
+
+5090s are scarce, so losing the pod to a failed start is expensive. Start with =--debug= and a failed pod is kept, still billing, until the session window ends or you press Ctrl-C:
+
+#+begin_src sh
+oq up --wait --debug --yes
+oq exec nvidia-smi       # from another terminal: look around (25 seconds per command)
+oq retry                 # after editing engines/<name>/install.sh or serve.sh: try again on the same pod
+#+end_src
+
+Without =--debug= a failed pod prints the end of its log, holds for two minutes, and deletes itself.
 
 * Without the wrapper
 

@@ -4,7 +4,7 @@
 # It starts sshd for the tunnel, installs and starts the chosen engine, then watches three
 # things. When any of them trips it exits, and because the pod was created with
 # restarts.policy=NEVER and terminateOnExit=true, exiting terminates the pod:
-#   1. the model server died
+#   1. the model server died (after a short hold, or a long one with oq up --debug)
 #   2. the session window is over            (OQ_DEADLINE, unix seconds)
 #   3. nobody has been connected for a while (OQ_IDLE_MINUTES)
 # So a pod cannot outlive its session even if the machine that started it disappears.
@@ -52,37 +52,58 @@ gpu_report() {
   env | grep -E '^(NVIDIA_|CUDA_)' | sed 's/^/gpu: env /'
   echo "gpu: libcuda copies visible: $(ldconfig -p 2>/dev/null | grep -c 'libcuda\.so')"
 }
-# A failure holds the pod briefly so the log can be read (and, with a longer hold, the pod
-# inspected) before it deletes itself.
-fail_and_hold() {
+# A failure does not end the pod at once: it holds for OQ_FAIL_HOLD seconds so the log can be
+# read. `oq up --debug` sets that to the whole session, and `oq retry` asks for another go
+# without giving the GPU back.
+server=""; failed_at=""
+failed() {
   say "bootstrap: FAILED: $*"
   gpu_report
-  say "bootstrap: holding the pod for ${OQ_FAIL_HOLD:-120}s before it ends"
-  sleep "${OQ_FAIL_HOLD:-120}"
-  exit 1
+  server=""; failed_at=$(date +%s)
+  say "bootstrap: holding the pod for up to ${OQ_FAIL_HOLD:-120}s (oq retry tries again)"
+}
+run_engine() {
+  failed_at=""
+  say "bootstrap: installing $OQ_ENGINE (reuses what is already on the volume)"
+  if ! bash /opt/oq/install.sh; then failed "install failed"; return; fi
+  say "bootstrap: starting the model server"
+  bash /opt/oq/serve.sh &
+  server=$!
 }
 gpu_report
 
 # --- the engine ---------------------------------------------------------------------------
-say "bootstrap: installing $OQ_ENGINE (reuses what is already on the volume)"
-if ! bash /opt/oq/install.sh; then
-  fail_and_hold "install failed"
-fi
-say "bootstrap: starting the model server"
-bash /opt/oq/serve.sh &
-server=$!
+run_engine
 
 # --- watch --------------------------------------------------------------------------------
 last_client=$(date +%s)
-while sleep 20; do
+while sleep 5; do
   now=$(date +%s)
-  if ! kill -0 "$server" 2>/dev/null; then
-    wait "$server"; code=$?
-    fail_and_hold "the model server exited with code $code"
-  fi
   if [ "$now" -ge "$OQ_DEADLINE" ]; then
     say "bootstrap: the session window is over; ending the pod"
     break
+  fi
+  if [ -e /opt/oq/retry ]; then
+    rm -f /opt/oq/retry
+    say "bootstrap: retry requested"
+    if [ -n "$server" ]; then kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; fi
+    pkill -f qwengine-serve 2>/dev/null; pkill -f /opt/strata 2>/dev/null
+    server=""
+    run_engine
+    last_client=$now
+    continue
+  fi
+  if [ -n "$server" ] && ! kill -0 "$server" 2>/dev/null; then
+    wait "$server"; code=$?
+    failed "the model server exited with code $code"
+    continue
+  fi
+  if [ -n "$failed_at" ]; then
+    if [ $(( now - failed_at )) -ge "${OQ_FAIL_HOLD:-120}" ]; then
+      say "bootstrap: the hold is over; ending the pod"
+      exit 1
+    fi
+    continue
   fi
   if [ "$(ss -Htn state established '( sport = :22 )' 2>/dev/null | wc -l)" -gt 0 ]; then
     last_client=$now
@@ -91,6 +112,6 @@ while sleep 20; do
     break
   fi
 done
-kill "$server" 2>/dev/null
-wait "$server" 2>/dev/null
+[ -n "$server" ] && kill "$server" 2>/dev/null
+[ -n "$server" ] && wait "$server" 2>/dev/null
 exit 0

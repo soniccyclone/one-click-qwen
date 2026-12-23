@@ -30,7 +30,7 @@
   "mkdir -p /opt/oq && printf %s \"$OQ_BOOTSTRAP_B64\" | base64 -d > /opt/oq/bootstrap.sh && exec bash /opt/oq/bootstrap.sh"
   "What the pod runs: unpack the bootstrap script from its environment and hand over to it.")
 
-(defun pod-env (profile &key api-key public-key deadline idle-minutes port)
+(defun pod-env (profile &key api-key public-key deadline idle-minutes port fail-hold)
   (let ((env (obj "OQ_ENGINE" (getf profile :name)
                   "OQ_API_KEY" api-key
                   "OQ_PORT" (princ-to-string port)
@@ -38,9 +38,8 @@
                   "OQ_SSH_PUBKEY" public-key
                   "OQ_DEADLINE" (princ-to-string (unix-time deadline))
                   "OQ_IDLE_MINUTES" (princ-to-string idle-minutes)
-                  ;; How long a failed pod stays up for inspection. Longer when debugging:
-                  ;;   OQ_FAIL_HOLD=900 oq up --yes
-                  "OQ_FAIL_HOLD" (or (uiop:getenvp "OQ_FAIL_HOLD") "120")
+                  ;; Seconds a pod whose engine failed stays up before it ends itself.
+                  "OQ_FAIL_HOLD" (princ-to-string (or fail-hold 120))
                   ;; A stock image does not ask for the CUDA libraries; say so explicitly.
                   "NVIDIA_DRIVER_CAPABILITIES" "compute,utility"
                   "OQ_BOOTSTRAP_B64" (base64 (read-file (share-file "pod/bootstrap.sh")))
@@ -50,7 +49,7 @@
           do (setf (gethash k env) v))
     env))
 
-(defun pod-request (profile config &key api-key public-key now hours)
+(defun pod-request (profile config &key api-key public-key now hours debug)
   "The body for POST /pods. The pod ends itself at the deadline (its main process exits and
 terminateOnExit removes it); stopAt, ten minutes later, is a second line of defence."
   (let* ((deadline (+ now (round (* hours 3600))))
@@ -70,6 +69,8 @@ terminateOnExit removes it); stopAt, ten minutes later, is a second line of defe
          "cmd" (vector *pod-command*)
          "env" (pod-env profile :api-key api-key :public-key public-key :deadline deadline
                                 :idle-minutes (getf config :idle-minutes)
+                                ;; --debug: a failed pod is kept for the whole session
+                                :fail-hold (and debug (round (* hours 3600)))
                                 :port (engine-port))
          "stopAt" (rfc3339 (+ deadline 600))
          "restarts" (obj "policy" "NEVER" "terminateOnExit" t))))

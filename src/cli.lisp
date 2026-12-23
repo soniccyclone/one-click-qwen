@@ -124,10 +124,17 @@
         (:options ((flag "log" "append the result to a log in the data directory")))
       (print-stock (load-config) :log (clingon:getopt cmd :log)))
     (defcommand "up" "Rent the pod, start the engine, hold the tunnel. Ctrl-C ends it."
-        (:usage "[qwengine|strata] [hours] [--yes]"
-         :options ((flag "yes" "really create the pod and start paying for it" #\y)))
+        (:usage "[qwengine|strata] [hours] [--yes] [--wait] [--debug]"
+         :options ((flag "yes" "really create the pod and start paying for it" #\y)
+                   (flag "wait" "if there is no GPU right now, keep trying until there is" #\w)
+                   (flag "debug" "if the engine fails, keep the pod instead of ending it" #\d)))
       (multiple-value-bind (engine hours) (parse-up-arguments (clingon:command-arguments cmd))
-        (up engine :hours hours :yes (clingon:getopt cmd :yes))))
+        (up engine :hours hours :yes (clingon:getopt cmd :yes)
+                   :wait (clingon:getopt cmd :wait) :debug (clingon:getopt cmd :debug))))
+    (defcommand "exec" "Run a command in the pod, e.g. oq exec nvidia-smi"
+        (:usage "<command> [arguments ...]   (put -- first if an argument starts with a dash)")
+      (unless (pod-exec (clingon:command-arguments cmd)) (uiop:quit 1)))
+    (defcommand "retry" "Send the engine scripts to the pod again and restart the engine." () (retry))
     (defcommand "status" "Pods from this tool, their age and cost so far." () (status))
     (defcommand "logs" "The pod's startup and server log." () (logs))
     (defcommand "down" "Terminate the pod and stop the spend."
