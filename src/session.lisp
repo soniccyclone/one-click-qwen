@@ -117,14 +117,17 @@ on 127.0.0.1 only), localhost otherwise."
   (let ((tries 0))
     (loop
       (let ((stock (handler-case (current-stock config)
-                     (api-error (e) (say "  (could not check stock: ~a)" e) "NONE"))))
+                     (api-error (e)
+                       ;; A rate-limit reply ends the wait: never keep knocking after RunPod says slow down.
+                       (when (eql (api-error-status e) 429) (error e))
+                       (say "  (could not check stock: ~a)" e) "NONE"))))
         (unless (string= stock "NONE")
           (return stock)))
       (when (zerop (mod tries 20))
-        (say "~a  no ~a in ~a yet; checking every 15 seconds. Ctrl-C to give up."
+        (say "~a  no ~a in ~a yet; checking every 30 seconds. Ctrl-C to give up."
              (subseq (rfc3339 (get-universal-time)) 11 19) (getf config :gpu-id) (place-name config)))
       (incf tries)
-      (sleep 15))))
+      (sleep 30))))
 
 (defun create-pod-waiting (make-body config wait)
   "Create the pod. With WAIT, keep trying while RunPod has no stock or refuses for capacity."
@@ -140,9 +143,9 @@ on 127.0.0.1 only), localhost otherwise."
               (anywhere-p config))))
     (handler-case (return (create-pod (funcall make-body)))
       (api-error (e)
-        (cond ((and wait (not (member (api-error-status e) '(401 402 403))))
+        (cond ((and wait (not (member (api-error-status e) '(401 402 403 429))))
                (say "  RunPod would not create it (~a); still waiting." e)
-               (sleep 15))
+               (sleep 30))
               (t (when (= (api-error-status e) 400)
                    (say "RunPod refused the pod. If this is a capacity problem, current stock is:~%")
                    (ignore-errors (print-stock config)))

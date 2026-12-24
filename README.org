@@ -10,7 +10,7 @@ opencode           # in another terminal: talk to it
                    # Ctrl-C in the first terminal: pod terminated, billing stops
 #+end_src
 
-*Status, 2026-12-23: built, not yet run on a rented GPU.* The tool passes its tests and a full rehearsed session against a stand-in RunPod, but no pod has been rented with it yet. Every speed below is someone else's published figure. The image is not on a registry yet, so for now you build it yourself (one command, see Install).
+*Status, 2026-12-24: it works, for the =qwengine= option.* It has been run on a rented RTX 5090 and an RTX PRO 6000, at about 550-600 tokens per second in one conversation (see Measured results). The =strata= option has not been run on a pod yet, so its speed is still someone else's published figure. The image is not on a registry yet, so for now you build it yourself (one command, see Install).
 
 * What you get
 
@@ -21,6 +21,7 @@ opencode           # in another terminal: talk to it
 |---+---+---|
 | Context window | 262,144 tokens (256K) | 1,048,576 tokens (1M) |
 | Published speed, one conversation | 405 tok/s plain, 820-912 on coding turns | 110 tok/s at 1M |
+| Measured here | 485-609 tok/s on a 5090 (see Measured results) | not yet |
 | Whose figure | the engine's author, on their own 5090 | Strata's documentation |
 | Model file | =satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated=, about 46 GB | Strata's built-in =GSQ-RCO-IQ3_XXS-abliterated=, about 15.5 GB |
 | Use it when | you want the fastest turns | the job needs more than 256K of context |
@@ -114,7 +115,7 @@ oq up --wait --yes     # no 5090 free right now? keep trying until there is one
 5090s on RunPod come and go by the minute. Three things help, and they combine:
 
 #+begin_src sh
-oq up --wait --yes                 # keep checking every 15 seconds and rent the moment one appears
+oq up --wait --yes                 # keep checking every 30 seconds and rent the moment one appears
 oq set anywhere yes                # no storage volume: rent in whichever datacenter has stock
 oq find --all                      # every card with 32 GB of VRAM or more, with price and stock
 oq set gpu "RTX PRO 6000"          # rent that card from now on (or once: oq up --gpu "RTX PRO 6000")
@@ -225,9 +226,29 @@ The engine profiles under =engines/= do not mention RunPod. On a machine with an
 
 * Measured results
 
-None yet. =oq ctxtest= will fill this in from a rented pod: for each engine and prompt size, whether marked facts at the start, middle and end came back, seconds to read the cold prompt, seconds for a follow-up turn, tok/s while that deep, and peak VRAM and RAM. Until that table is here, treat every speed in this README as someone else's claim.
+All of these are =qwengine= at its 256K setting, one conversation at a time. Nothing has been measured for =strata= yet; treat its speed in this README as someone else's claim.
 
-One thing to keep in mind when it is: the =strata= option runs Strata's built-in abliterated model file, not the file used in the fastest published Strata run (430 tok/s on short turns, 153 at 1M, from [[https://github.com/Yushell/Qwen4-35B-A3B-SC117-Abliterated-UD-IQ4_XS-Strata-Olares-One][Yushell's recipe]]). Those numbers are not promised here.
+*RTX 5090, =oq ctxtest=, 2026-12-24* (RunPod EUR-IS-1, $1.39/hour). One run, one 600-token reply per size.
+
+| Prompt tokens | Marked facts recalled | Cold read | Decode | Follow-up turn | VRAM in use |
+|---+---+---+---+---+---|
+| 32,117 | 3 of 3 | 1.7 s | 609 tok/s | 1.1 s | 23.5 GiB |
+| 100,077 | 3 of 3 | 4.5 s | 587 tok/s | 2.1 s | 24.1 GiB |
+| 199,852 | 3 of 3 | 9.0 s | 485 tok/s | 1.0 s | 25.1 GiB |
+
+- Speeds are timed from the laptop, through the tunnel. The engine's own log gives 672, 636 and 534 tok/s for the same three replies.
+- =oq smoke= on the same pod: 558 tok/s over 391 tokens, first token after 0.17 s.
+- Ready 7m32s after renting, with no storage volume: engine build and a 46 GB download included.
+- Not measured: anything between 200K and the 262,144 limit, and system RAM (the pod reports the whole host's figure).
+
+*RTX PRO 6000, a real two-hour opencode session, 2026-12-23* ($2.69/hour). Planning and then building an application: 944 model steps, 1,056 tool calls, 1.33 million tokens generated.
+
+- Median 552 tok/s over the 730 replies of 200 tokens or more, timed by opencode. The slowest tenth were under 280, the fastest tenth over 704. Reasoning tokens count as output; they were 78% of it.
+- No slowdown as the window filled: replies with 200K-220K of context had a median of 593 tok/s in the engine's log, against 535 below 25K.
+- First token after a median of 0.9 s as opencode saw it, 0.1 s as the engine measured it.
+- The engine used about 45 GB of VRAM on this 96 GB card. It uses 25 GB on a 5090, so that is the engine spreading out, not a requirement.
+
+One thing to keep in mind for =strata=: the =strata= option runs Strata's built-in abliterated model file, not the file used in the fastest published Strata run (430 tok/s on short turns, 153 at 1M, from [[https://github.com/Yushell/Qwen4-35B-A3B-SC117-Abliterated-UD-IQ4_XS-Strata-Olares-One][Yushell's recipe]]). Those numbers are not promised here.
 
 * Hacking on it
 
