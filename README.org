@@ -21,8 +21,8 @@ opencode           # in another terminal: talk to it
 |---+---+---|
 | Context window | 262,144 tokens (256K) | 1,048,576 tokens (1M) |
 | Published speed, one conversation | 405 tok/s plain, 820-912 on coding turns | 110 tok/s at 1M |
+| Whose published figure | the engine's author, on their own 5090 | Strata's documentation |
 | Measured here | 485-609 tok/s on a 5090 (see Measured results) | not yet |
-| Whose figure | the engine's author, on their own 5090 | Strata's documentation |
 | Model file | =satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated=, about 46 GB | Strata's built-in =GSQ-RCO-IQ3_XXS-abliterated=, about 15.5 GB |
 | Use it when | you want the fastest turns | the job needs more than 256K of context |
 
