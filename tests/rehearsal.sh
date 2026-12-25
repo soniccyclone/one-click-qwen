@@ -52,6 +52,13 @@ grep -q "127.0.0.1" "$OQ_DATA/known_hosts" || fail "host key was not pinned"
 "$OQ" status > "$W/status.txt"; grep -q "current session" "$W/status.txt" || fail "status does not show the session"
 "$OQ" smoke > "$W/smoke.txt" 2>&1 || { cat "$W/smoke.txt"; fail "smoke test through its own tunnel"; }
 
+# A second session (its own data directory) must neither see this pod as its own nor end it.
+mkdir -p "$W/other"
+OQ_DATA="$W/other" "$OQ" down > "$W/other-down.txt" 2>&1 || true
+grep -q "This session has no pod" "$W/other-down.txt" || { cat "$W/other-down.txt"; fail "a second session claimed the first one's pod"; }
+grep -q '"method": "DELETE"' "$W/api.log" && fail "a second session terminated the first one's pod"
+kill -0 $up 2>/dev/null || fail "the first session did not survive a second session's oq down"
+
 kill -TERM $up
 wait $up || true
 grep -q "is gone" "$W/up.txt" || fail "stopping did not confirm the pod was terminated"

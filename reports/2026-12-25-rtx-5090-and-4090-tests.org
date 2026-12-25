@@ -151,7 +151,7 @@ Committed and pushed (=a3e602f= and the commit after it):
 - =oq up --wait= polls every 30 seconds and stops on a rate-limit (429) reply.
 - README: status note and Measured results filled in with 5090 and PRO 6000 numbers.
 
-Made on 25 December, tested (94 unit checks, rehearsal passes), *not yet committed*:
+Made on 25 December, tested (94 unit checks, rehearsal passes), committed after this report was first written:
 
 - qwengine profile adapts to the card: below 30 GB of VRAM it uses the 24g tier, and 512-token chunks when the context is above 128K (=engines/qwengine/install.sh=, =serve.sh=).
 - A session tracks only its own pod (=src/session.lisp=, =src/probe.lisp=, =src/cli.lisp=): =oq up= refuses only while its own pod is alive; =down=, =exec=, =logs=, =retry=, =smoke=, =ctxtest= act only on it; =oq down --all= ends every pod from the tool; =oq status= marks other sessions' pods.
@@ -182,7 +182,6 @@ How the parallel sessions were run: one wrapper script per session setting =OQ_D
 - qwengine on a 4090: blocked by the crash. A bug report to the engine's author has been offered.
 - README still gives Strata's speed as 430 tok/s on short turns; the newer published figure is 245-305.
 - Strata's =:server-model= is not set in =engines/strata/profile.sexp=.
-- Commit the uncommitted changes listed above.
 - Publishing the container image has still not been approved.
 
 * Money

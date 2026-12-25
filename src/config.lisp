@@ -41,6 +41,12 @@
 ;; The port the model server listens on inside the pod. The local port can differ.
 (defun engine-port () (parse-integer (getenv "OQ_ENGINE_PORT" "8004")))
 
+(defun local-port (config)
+  "The port on this machine the session's tunnel listens on. OQ_LOCAL_PORT lets a second
+session, run with its own OQ_DATA, sit beside the first."
+  (let ((env (getenv "OQ_LOCAL_PORT")))
+    (if env (parse-integer env) (getf config :local-port))))
+
 (defun read-sexp-file (path)
   "Read one form from PATH as data. Nothing in the file is evaluated."
   (with-open-file (in path)

@@ -200,11 +200,26 @@ the first match answers."
   (with-scratch ()
     (signals oq::oq-error (silently (lambda () (oq::up nil))))))
 
-(test up-refuses-a-second-pod
-  (with-scratch ((list :get "/pods" (fixture "pods.json")))
+(test up-refuses-while-its-own-pod-is-alive
+  (with-scratch ((list :get "/pods/pod_abc123" "{\"id\":\"pod_abc123\",\"status\":\"RUNNING\"}"))
     (configured)
+    (oq::write-state (list :pod-id "pod_abc123" :engine "qwengine"))
     (signals oq::oq-error (silently (lambda () (oq::up "qwengine" :yes t))))
     (is (notany (lambda (call) (eq (first call) :post)) *calls*))))
+
+(test another-sessions-pod-does-not-block-or-get-touched
+  ;; pods.json lists a live oq- pod, but this session has no record of it.
+  (with-scratch ((list :get "/pods" (fixture "pods.json")))
+    (silently (lambda () (oq::refuse-if-pod-exists)))
+    (silently (lambda () (oq::down)))
+    (is (notany (lambda (call) (eq (first call) :delete)) *calls*))
+    (signals oq::oq-error (oq::own-pod-id))))
+
+(test a-dead-pod-on-record-is-forgotten
+  (with-scratch ()                      ; every request answers 404
+    (oq::write-state (list :pod-id "pod_gone" :engine "qwengine"))
+    (is (null (oq::own-live-pod)))
+    (is (null (oq::read-state)))))
 
 (test up-stops-when-there-is-no-stock
   (with-scratch ((list :get "/pods" "{\"pods\":[]}")

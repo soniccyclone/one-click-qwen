@@ -89,9 +89,17 @@
                                     (values (and v t) (if v (format nil "~a, ~d GB in ~a" id (jget v "size") (jget v "dataCenter"))
                                                           (format nil "~a no longer exists" id))))))))
       (check "engine profiles" (lambda () (values (and (engine-names) t) (format nil "~{~a~^, ~}" (engine-names)))))
-      (check "leftover pods" (lambda ()
-                               (let ((pods (remove "TERMINATED" (our-pods) :key (lambda (p) (jget p "status")) :test #'string=)))
-                                 (values (null pods) (if pods (format nil "~{~a~^, ~} -- remove with: oq down" (mapcar #'describe-pod pods)) "none"))))))
+      ;; Other sessions' pods are not a fault, so this never fails; it is here so a forgotten
+      ;; pod is seen.
+      (check "pods from this tool" (lambda ()
+                                     (let ((pods (live-tool-pods)) (own (getf (read-state) :pod-id)))
+                                       (values t (if pods
+                                                     (format nil "~{~a~^, ~}"
+                                                             (mapcar (lambda (p)
+                                                                       (format nil "~a~:[ (not this session's; oq down --all ends it)~; (this session)~]"
+                                                                               (describe-pod p) (equal (jget p "id") own)))
+                                                                     pods))
+                                                     "none"))))))
     (say (if ok "~%Everything needed is in place." "~%Fix the first FAIL above."))
     ok))
 
@@ -183,9 +191,10 @@
     (defcommand "retry" "Send the engine scripts to the pod again and restart the engine." () (retry))
     (defcommand "status" "Pods from this tool, their age and cost so far." () (status))
     (defcommand "logs" "The pod's startup and server log." () (logs))
-    (defcommand "down" "Terminate the pod and stop the spend."
-        (:options ((flag "yes" "accepted for symmetry; down never asks" #\y)))
-      (down))
+    (defcommand "down" "Terminate this session's pod and stop the spend."
+        (:options ((flag "yes" "accepted for symmetry; down never asks" #\y)
+                   (flag "all" "end every pod this tool created, not only this session's")))
+      (down :all (clingon:getopt cmd :all)))
     (defcommand "smoke" "List models, stream a reply, make a tool call." () (unless (smoke) (uiop:quit 1)))
     (defcommand "ctxtest" "Fill the context window; check recall and speed."
         (:usage "[tokens ...]")

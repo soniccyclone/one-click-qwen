@@ -33,10 +33,14 @@ git -C "$DIR" fetch --quiet origin
 git -C "$DIR" checkout --quiet "$QWENGINE_COMMIT"
 
 # auto lets qwengine pick the build for the card it finds (120a on an RTX 5090 or PRO 6000,
-# 90a on an H100). 32g selects the 256K-context serving profile whatever the card's VRAM, so
-# a bigger card behaves like a 5090. No GPU performance profile is written: that is for a
-# desktop driver, not a rented container.
+# 89 on an RTX 4090, 90a on an H100). The memory tier is 32g on any card with 30 GB or more,
+# so a bigger card behaves like a 5090, and 24g below that. serve.sh sets the context and
+# chunk size itself either way. No GPU performance profile is written: that is for a desktop
+# driver, not a rented container.
+VRAM_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -cd '0-9')
+if [ "${VRAM_MIB:-99999}" -lt 30000 ]; then TIER=24g; else TIER=32g; fi
+echo "qwengine: card ${GPU:-unknown}, ${VRAM_MIB:-?} MiB, memory tier $TIER"
 cd "$DIR"
-QWENGINE_CUDA_ARCH=$ARCH QWENGINE_VRAM_TIER=32g QWENGINE_GPU_PROFILE=0 \
+QWENGINE_CUDA_ARCH=$ARCH QWENGINE_VRAM_TIER=$TIER QWENGINE_GPU_PROFILE=0 \
   bash scripts/install.sh < /dev/null
 touch "$MARK"

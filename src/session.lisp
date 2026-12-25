@@ -64,10 +64,28 @@ on 127.0.0.1 only), localhost otherwise."
 (defun describe-pod (pod)
   (format nil "~a (~a, ~a)" (jget pod "id") (jget pod "name") (jget pod "status")))
 
+;;; A session knows one pod: the one in its own state file (in OQ_DATA). Pods that other
+;;; sessions of this tool created are theirs. Only status, doctor and down --all look at them.
+
+(defun own-live-pod ()
+  "This session's pod id while RunPod still has it alive. A record of a dead pod is cleared."
+  (let ((id (getf (read-state) :pod-id)))
+    (when id
+      (cond ((string= (pod-status id) "TERMINATED") (clear-state) nil)
+            (t id)))))
+
+(defun own-pod-id ()
+  "The pod this session is working with, or an error saying there is none."
+  (or (getf (read-state) :pod-id)
+      (fail "This session has no pod. Start one with: oq up --yes")))
+
+(defun live-tool-pods ()
+  (remove "TERMINATED" (our-pods) :key (lambda (p) (jget p "status")) :test #'string=))
+
 (defun refuse-if-pod-exists ()
-  (let ((pods (remove "TERMINATED" (our-pods) :key (lambda (p) (jget p "status")) :test #'string=)))
-    (when pods
-      (fail "A pod from this tool already exists: ~{~a~^, ~}.~%End it with: oq down" (mapcar #'describe-pod pods)))))
+  (let ((id (own-live-pod)))
+    (when id
+      (fail "This session's pod ~a is still alive.~%End it with: oq down" id))))
 
 (defun wait-until (what timeout-seconds interval test)
   "Call TEST every INTERVAL seconds until it returns non-NIL; fail after TIMEOUT-SECONDS."
@@ -92,7 +110,7 @@ on 127.0.0.1 only), localhost otherwise."
     (oq-error (e)
       (say "~a~%Check with: oq status" e)
       (return-from terminate-and-confirm nil)))
-  (clear-state)
+  (when (equal pod-id (getf (read-state) :pod-id)) (clear-state))
   (say "Pod ~a is gone. Billing for it has stopped." pod-id)
   t)
 
@@ -160,7 +178,7 @@ on 127.0.0.1 only), localhost otherwise."
                    config))
          (profile (load-engine (or engine-name (getf config :engine))))
          (hours (or hours (getf config :window-hours)))
-         (port (getf config :local-port))
+         (port (local-port config))
          (api-key (engine-api-key))
          (public-key (ensure-ssh-key))
          (now (get-universal-time)))
@@ -325,20 +343,30 @@ cannot hold it up."
              (clock) (duration-string (- (get-universal-time) start))
              (and deadline (duration-string (max 0 (- deadline (get-universal-time))))))))))
 
-(defun down ()
-  (let ((pods (remove "TERMINATED" (our-pods) :key (lambda (p) (jget p "status")) :test #'string=)))
-    (cond ((null pods)
-           (clear-state)
-           (say "No pods from this tool exist."))
-          (t (dolist (pod pods)
-               (terminate-and-confirm (jget pod "id")))))))
+(defun down (&key all)
+  "End this session's pod. With ALL, end every pod this tool created on the account."
+  (if all
+      (let ((pods (live-tool-pods)))
+        (if pods
+            (dolist (pod pods) (terminate-and-confirm (jget pod "id")))
+            (say "No pods from this tool exist."))
+        (clear-state))
+      (let ((id (own-live-pod)))
+        (if id
+            (terminate-and-confirm id)
+            (let ((others (ignore-errors (live-tool-pods))))
+              (say "This session has no pod.")
+              (when others
+                (say "~d other pod~:p from this tool ~:*~[~;is~:;are~] alive (another session, or a leftover). See: oq status   End them all: oq down --all"
+                     (length others))))))))
 
 (defun status ()
   (let ((pods (our-pods))
         (state (read-state))
         (now (get-universal-time)))
     (if (null pods)
-        (say "No pods from this tool exist. Nothing is billing except the storage volume.")
+        (say "No pods from this tool exist.~:[ Nothing is billing.~; Nothing is billing except the storage volume.~]"
+             (getf (load-config) :volume-id))
         (print-table
          '("POD" "NAME" "STATUS" "AGE" "$/HOUR" "COST SO FAR" "NOTE")
          (loop for pod in pods
@@ -350,8 +378,8 @@ cannot hold it up."
                              (format nil "~,2f" rate)
                              (if age (format nil "$~,2f" (* rate (/ age 3600.0))) "?")
                              (cond ((equal (jget pod "id") (getf state :pod-id)) "current session")
-                                   ((string= (jget pod "status") "EXITED") "stopped; remove with oq down")
-                                   (t "leftover; remove with oq down"))))))
+                                   ((string= (jget pod "status") "EXITED") "stopped; remove with oq down --all")
+                                   (t "another session, or a leftover (oq down --all ends it)"))))))
     (handler-case
         (let ((balance (account-balance)))
           (say "Account balance: $~,2f" (or (jget balance "balanceAmount") 0)))
@@ -359,17 +387,11 @@ cannot hold it up."
     pods))
 
 (defun logs (&key (lines 60))
-  (let ((pod-id (or (getf (read-state) :pod-id)
-                    (jget (first (our-pods)) "id")
-                    (fail "No pod is running."))))
-    (say "~a" (or (pod-log-tail pod-id lines) "(the pod has no log yet)"))))
+  (say "~a" (or (pod-log-tail (own-pod-id) lines) "(the pod has no log yet)")))
 
 ;;; Working inside a pod that is already up
 
-(defun current-pod-id ()
-  (or (getf (read-state) :pod-id)
-      (jget (first (our-pods)) "id")
-      (fail "No pod is running.")))
+(defun current-pod-id () (own-pod-id))
 
 (defun pod-exec (arguments &key (timeout 25))
   "Run a command in the pod and print what it printed. One argument is run through sh -c."

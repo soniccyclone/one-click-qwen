@@ -81,9 +81,7 @@ testing against any OpenAI-compatible server), else a short-lived tunnel to the 
                    (fail "The model server lists no models.")))))
       (if direct
           (funcall function direct api-key (model-id direct) nil)
-          (let* ((pod-id (or (getf (read-state) :pod-id)
-                             (jget (first (our-pods)) "id")
-                             (fail "No pod is running. Start one with: oq up --yes")))
+          (let* ((pod-id (own-pod-id))
                  (pod (get-pod pod-id))
                  (port (+ 18004 (random 1000)))
                  (tunnel nil))
