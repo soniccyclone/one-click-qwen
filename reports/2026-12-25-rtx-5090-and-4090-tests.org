@@ -1,0 +1,198 @@
+#+TITLE: RTX 5090 and RTX 4090 tests, 24-25 December 2026
+#+DATE: 2026-12-25
+#+OPTIONS: toc:2 num:nil ^:nil
+
+* Summary
+
+- *RTX 5090, qwengine:* works. 485-609 tok/s out to 200K tokens of context, 25.7 GB of VRAM at most.
+- *RTX 4090, qwengine:* unusable at the pinned commit. Short replies run at 372-438 tok/s, then any varied prompt longer than about 1,000 tokens crashes the engine. Eight crashes on three pods, every setting tried.
+- *RTX 4090, Strata:* works on image 0.2.38 with the slower drafter (MTP): 257-304 tok/s out to 200K tokens. The fast drafter (DFlash2) failed Strata's own check there. On image 0.2.43 DFlash2 loads, but the engine produces no output at all, with either drafter. So there is still no DFlash2 speed for a 4090.
+- =oq= now tracks only its own session's pod, so several sessions can run side by side.
+
+All times UTC. All pods were RunPod Secure Cloud, no storage volume, hosts with at least 64 GB of RAM.
+
+* RTX 5090, qwengine, 24 December
+
+Pod =ni1h16ehvdofw2=, EUR-IS-1, $1.39/hour, about 10 minutes, $0.21. Ready in 7m32s (build plus 46 GB download). Settings: 256K context, 4096-token chunks, k8v8.
+
+| Prompt tokens | Facts recalled | Cold read | Decode (from laptop) | Decode (engine log) | Follow-up | VRAM |
+|---------------+----------------+-----------+----------------------+---------------------+-----------+------|
+| 32,117 | 3 of 3 | 1.7 s | 609 tok/s | 672 tok/s | 1.1 s | 23.5 GiB |
+| 100,077 | 3 of 3 | 4.5 s | 587 tok/s | 636 tok/s | 2.1 s | 24.1 GiB |
+| 199,852 | 3 of 3 | 9.0 s | 485 tok/s | 534 tok/s | 1.0 s | 25.1 GiB |
+
+- =oq smoke=: 558 tok/s over 391 tokens, first token after 0.17 s.
+- VRAM: 23,614 MiB of 32,607 before the test, 25,726 MiB after.
+- The first 5090 attempt on 23 December failed with "cannot select CUDA device 0". It did not repeat. =NVIDIA_DRIVER_CAPABILITIES=compute,utility= was added in between; whether that fixed it or the first host was bad is not known.
+- Not tested: between 200K and the 262,144 limit; a long real session on a 5090.
+
+For comparison, the RTX PRO 6000 session on 23 December (real opencode work, two hours): median 552 tok/s, about 45 GB of VRAM in use.
+
+* RTX 4090, qwengine, 25 December
+
+Engine commit =9ebc60fed2468f26c6f17504699d852be572229b=, which was also the newest commit in the repository on 25 December. Build target sm_89, memory tier 24g. All pods in EUR-IS-2 at $0.89/hour, driver 595.112.13, CUDA 13.2.
+
+** What ran
+
+| Pod | Settings | Smoke | Result |
+|-----+----------+-------+--------|
+| =loltozm4ir9at9= | 256K, 512-token chunks, k8v8 | 438 tok/s, first token 0.44 s | crashed on the first 10,808-token prompt |
+| =4euc1xcs11tuyy= | 64K, 2048-token chunks, k8v8 (the author's 4090 default) | 372 tok/s, first token 0.23 s | crashed on the same prompt; crashed again after =oq retry= |
+| =70qlolayn8ufpe= | 256K, 512-token chunks, k8v8 | 396 tok/s, first token 0.22 s | crashed on the same prompt |
+| same pod, restarted | 128K, 2048-token chunks, k8v4 | not run | probed, see below |
+
+VRAM after loading: 21.6 GB of 24.5 GB at 256K/512; 22.9 GB at 64K/2048; 22.3 GB at 128K/k8v4.
+
+** The crash
+
+Always the same line, then the server exits with code 134:
+
+#+begin_example
+/workspace/oq/qwengine/src/model/step_graph.cpp:547: CUDA_CHECK(cudaStreamSynchronize(s)) failed: cudaErrorIllegalAddress: an illegal memory access was encountered
+#+end_example
+
+The 10,808-token prompt is the calibration request =oq ctxtest= sends first (400 filler lines, =stream=false=, =max_tokens=1=). The same request passed on the 5090.
+
+** Probing for the trigger (128K, k8v4, 2048-token chunks)
+
+Sent from inside the pod. "word" is the word "word" repeated; "haystack" is the context test's filler records ("Record 000012: the amber basalt moved past the ...").
+
+| Prompt | Prompt tokens | stream | max_tokens | Result |
+|--------+---------------+--------+------------+--------|
+| word | 326 | no | 32 | done, 539 tok/s |
+| word | 1,526 | no | 32 | done, 395 tok/s |
+| word | 3,026 | no | 32 | done, 378 tok/s |
+| word | 6,026 | no | 32 | done, 439 tok/s |
+| word | 12,026 | no | 32 | done, 356 tok/s |
+| word | 12,026 (cold) | no | 1 | done |
+| haystack | 316 | no | 1 | done |
+| haystack | 725 | no | 1 | done |
+| haystack | 861 | no | 1 | done |
+| haystack | 971 | no | 1 | done |
+| haystack | 1,000 | no | 1 | done |
+| haystack | 1,028 | no | 1 | crashed |
+| haystack | 1,054 | no | 1 | crashed |
+| haystack | 1,398 | no | 1 | crashed |
+| haystack | 1,398 (first request on a fresh engine) | yes | 64 | crashed |
+| haystack | 10,808 | no | 1 | crashed |
+
+What this shows:
+
+- Prompt size alone is not the trigger: 12,026 tokens of one repeated word completes.
+- Varied text crashes somewhere between 1,000 and 1,028 prompt tokens, every time.
+- Context size, chunk size, the k8v8/k8v4 setting, streaming and =max_tokens= make no difference.
+- Not tested: the drafter turned off; vision turned off; any other build target.
+
+The cause inside the engine is not known. A bug report for the qwengine repository was offered and not yet written.
+
+* RTX 4090, Strata, 25 December
+
+Pod =73gelyuxobaktd=, EUR-IS-2, $0.89/hour, about 8 minutes. Image =ghcr.io/niko1221/strata:0.2.38-cuda13=, engine 0.1.94, model =GSQ-RCO-IQ3_XXS-abliterated= (38.2 GB download), 1,048,576 context, KV int8. Ready in 5m17s. This was the first time Strata ran on a pod with this tool.
+
+| Prompt tokens | Facts recalled | Cold read | Decode (from laptop) | Decode (engine log) | Follow-up | VRAM | RAM |
+|---------------+----------------+-----------+----------------------+---------------------+-----------+------+-----|
+| 31,997 | 3 of 3 | 4.5 s | 304 tok/s | 316 tok/s | 1.2 s | 19.2 GiB | 48.3 GiB |
+| 100,024 | 3 of 3 | 12.3 s | 269 tok/s | 281 tok/s | 1.9 s | 19.2 GiB | 49.3 GiB |
+| 200,247 | 3 of 3 | 24.9 s | 257 tok/s | 258 tok/s | 2.2 s | 19.2 GiB | 51.8 GiB |
+
+- =oq smoke=: 306 tok/s over 400 tokens, first token after 0.70 s.
+- Cold read speed in the engine log: 8,700-10,000 tok/s.
+- VRAM: 19,636 MiB of 24,564 before, 19,676 MiB after.
+- Strata serves the model as =qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated= (the profile's =:server-model= should be set to this).
+
+Drafter: DFlash2 was downloaded and packed, then rejected:
+
+#+begin_example
+[!] The DFlash2 drafter was prepared but did not pass the safety check, so it was deleted. The model keeps using the MTP. Try again; if it keeps happening, update Strata. The model starts with the draft layer instead.
+#+end_example
+
+So every number above is with MTP drafting. Other warnings Strata printed: 1M is more than the model was trained on (256K) and uses experimental rope scaling; the container's 93 GB memory limit is lower than the host RAM Strata plans from.
+
+** Second run, image 0.2.43, to get DFlash2 working
+
+Pod =jp2jmkihd6licp=, EUR-IS-2, about 20 minutes. Image =ghcr.io/niko1221/strata:0.2.43-cuda13= (=strata 0.2.43, build 0.1.95=), engine 0.1.94 bundled in the image; =strata update --check= said 0.1.94 is the newest engine. Same model, context and settings as the first run.
+
+- DFlash2 loaded this time: "The DFlash2 drafter is ready." and =strata serve: DFlash2 drafter on (... q4_0.pack ...); windows up to 8 tokens; no MTP layer is loaded=. The old "safety check" is a size and sha256 comparison of the packed drafter against pinned values (=strata_control/drafting_fetch.py=); 0.2.43 carries a list of accepted hashes, 0.2.38 rejects the current upstream pack.
+- But no request produced any text. From the first request on, the engine log repeated:
+
+#+begin_example
+strata serve: non-finite logits (#879) in a prompt window at position 0 (row 0): its tokens are not emitted, the request ends (DONE nonfinite) and the next request reads its prompt from token 0
+strata serve: non-finite logits (#879) in a first decode window at position 22 (row 0): ...
+#+end_example
+
+- =oq smoke= on every start: model listed, then "The model returned no text."
+
+| Start | Change | Result |
+|-------+--------+--------|
+| first | profile as given (DFlash2) | non-finite logits, no text |
+| retry 1 | none | same |
+| retry 2 | =DRAFTING=mtp= (the setting that worked on 0.2.38) | same |
+| retry 3 | DFlash2 plus =STRATA_SM89_PERF=0= (turns off Strata's 30 RTX-40 speed switches) | same |
+
+What this shows: the drafter is not the cause (MTP fails the same way, at prompt position 0, before any draft is offered); the failure is the same on four engine starts; the RTX-40 speed switches are not the cause. What differs from the working run: the image (0.2.43 against 0.2.38), the engine being bundled instead of downloaded, the model data being prepared by 0.2.43's tooling, and a different physical card. Which of those matters is not known.
+
+Not tried: image 0.2.38 again to confirm it still works; an image between 0.2.39 and 0.2.42; =DRAFTING=off= on 0.2.43; a different KV setting.
+
+Nothing was measured on this run: no context test, no speeds. VRAM with DFlash2 loaded was 19,498 MiB of 24,564.
+
+* Published figures gathered along the way
+
+- qwengine README, RTX 4090 (64K, 2048 chunks): 222 tok/s plain; 469-644 on coding turns with DFlash2; prefill about 11,000 tok/s. RTX 5090: 405 plain; 720-1,100 greedy coding turns; 820-912 sampled; prefill about 32,000 tok/s.
+- qwengine README: on a 4090 "full 256K fits with --prefill-chunk 512"; 22.45 GiB at 256K k8v8 with DFlash2; 128K k8v4 at 21.32 GiB.
+- The 5090 and PRO 6000 have native 4-bit float kernels; the 4090 is listed as "Native FP8 + PRMT NVFP4" (PRMT is not explained).
+- 8-bit builds of the model exist (=Qwen/Qwen4-35B-A3B-FP8=, =slugger2333/Qwen4-35B-A3B-FP8-Abliterated=) but are 60.2 GB, too big for a 24 or 32 GB card.
+- Strata community benchmarks: RTX 3090 at 144 tok/s (Q4_K_M, MTP drafter, 256K). Yushell's recipe on a 24 GB laptop 5090, Strata 0.1.94: 245-305 tok/s at normal sampling, 333-535 at temperature 0. The 426-430 figure in our plan and README is from that page's summary line for an older version and overstates it.
+- RunPod on 25 December: RTX 4090 $0.89/hour, hosts with 41 GB of RAM and up (83 GB and up with the 64 GB filter); RTX 5090 $1.39/hour.
+
+* Changes to the tool
+
+Committed and pushed (=a3e602f= and the commit after it):
+
+- =oq up --wait= polls every 30 seconds and stops on a rate-limit (429) reply.
+- README: status note and Measured results filled in with 5090 and PRO 6000 numbers.
+
+Made on 25 December, tested (94 unit checks, rehearsal passes), *not yet committed*:
+
+- qwengine profile adapts to the card: below 30 GB of VRAM it uses the 24g tier, and 512-token chunks when the context is above 128K (=engines/qwengine/install.sh=, =serve.sh=).
+- A session tracks only its own pod (=src/session.lisp=, =src/probe.lisp=, =src/cli.lisp=): =oq up= refuses only while its own pod is alive; =down=, =exec=, =logs=, =retry=, =smoke=, =ctxtest= act only on it; =oq down --all= ends every pod from the tool; =oq status= marks other sessions' pods.
+- =OQ_LOCAL_PORT= sets the local tunnel port, so a second session (own =OQ_DATA= folder) can sit beside the first (=src/config.lisp=).
+- =oq status= no longer mentions a storage volume when there is none.
+- Rehearsal: a second session's =oq down= must leave the first session's pod alone.
+- Three unit tests for the above in =tests/tests.lisp=.
+
+How the parallel sessions were run: one wrapper script per session setting =OQ_DATA= (=~/.local/share/oq-sessions/a=, =b=, =c=, each with =config.sexp= and a link to the shared =secrets= folder), =OQ_SHARE= (a copy of =engines/=, =pod/=, =share/= with that session's settings) and =OQ_LOCAL_PORT= (8005, 8006, 8007). Three sessions ran at once without touching each other's pods.
+
+* Tool problems found, not yet fixed
+
+- One failed DNS lookup of =api.runpod.io= right after the pod started made =oq up= give up, fail to terminate the pod, and exit leaving it billing. =--debug= did not keep the pod on that path.
+- =oq up= never reports an engine crash that happens after "Ready".
+- =oq up= printed "Ready" for a Strata engine that could not produce any text; the readiness check passes once the model list answers.
+- =oq ctxtest= reports an engine crash only as "maybe invalid header" or "Connection reset by peer".
+- =oq up --debug= sometimes keeps trying to reconnect after =oq down= until interrupted.
+- =oq smoke= run within a few seconds of "Ready" can say "not reachable yet".
+- Live request lines in the =oq up= log are in local time; the wait lines are UTC.
+- The "Ready" banner names the opencode model =qwen4-qwengine-256k= whatever the context is.
+- =oq logs= returns only the last 60 lines.
+- No warning before the session time limit, and no way to extend a running session.
+- The engine's request log is lost when the pod ends unless fetched first.
+
+* Open items
+
+- Strata with DFlash2 on a 4090: not achieved. Next steps would be image 0.2.38 again as a control, then the images between 0.2.39 and 0.2.42. The repository still pins 0.2.38, which is the one that works.
+- qwengine on a 4090: blocked by the crash. A bug report to the engine's author has been offered.
+- README still gives Strata's speed as 430 tok/s on short turns; the newer published figure is 245-305.
+- Strata's =:server-model= is not set in =engines/strata/profile.sexp=.
+- Commit the uncommitted changes listed above.
+- Publishing the container image has still not been approved.
+
+* Money
+
+- 24 December: PRO 6000 session $5.42 (2h); 5090 test $0.21.
+- 25 December: all 4090 pods together under $1 (each ran 7-11 minutes at $0.89/hour).
+- Balance was $8.60 before the parallel runs; $30 was added during them; $38.04 at 18:37 on 25 December with nothing running. The four parallel-run pods cost $0.56 together.
+
+* Where the raw outputs are
+
+- =~/.local/share/oq/sessions/=: engine request logs per pod (=ni1h16ehvdofw2=, =loltozm4ir9at9=, =73gelyuxobaktd=, =4euc1xcs11tuyy=, =70qlolayn8ufpe=, and the two PRO 6000 sessions).
+- =~/.local/share/oq/ctxtest-strata.sexp=: the Strata 4090 table. =ctxtest-qwengine.sexp= there is the 5090 table.
+- =~/.local/share/oq/sessions/raw-2026-12-25/=: a copy of the full logs and outputs of every 4090 run (=4090-*=, =a-*=, =b2-*=, =c-*=).
