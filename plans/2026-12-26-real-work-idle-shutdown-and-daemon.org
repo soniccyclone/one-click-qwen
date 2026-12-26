@@ -1,0 +1,184 @@
+#+TITLE: Make oq fit for real work: idle shutdown, then a daemon, then a GUI
+#+OPTIONS: toc:2 num:nil ^:nil
+#+DATE: 2026-12-26
+#+SETUPFILE: ~/.claude/skills/org-plan/themes/default.setup
+
+* Goal
+Today a session ends itself after two hours whatever you are doing, and its "idle" rule never fires while the laptop is connected. That is fine for trying the model and wrong for a day's work. This plan replaces the fixed window with a real idle shutdown enforced on the pod, then moves the long-running parts of =oq= into a local daemon that manages several pods, and leaves a clear place for a GUI on top. It is three stages; each one is usable by itself, and only stage 1 is specified to the level of files and tests.
+
+* Findings
+
+** The prior art, read again (~nicremo/qwen38-runpod-stack~, commit =e4e910c=)
+- *It has no idle shutdown.* Every pod gets a server-side stop time: 4 hours from its main command (=bin/qwen38fast=, =HOURS=4=), 1 hour from the =rp= wrapper. Its =docs/COST_CONTROL.md= says RunPod has no idle timeout for pods at all.
+- *It runs two background services* (macOS LaunchAgents):
+  - =runpod-reaper=, every 10 minutes: terminates any pod on the account older than an hour unless its name starts with =keep-=.
+  - =qwen38-proxy=: listens on a fixed local address and forwards to whichever pod is current, adding the API key; with no pod it answers 503 with "start one".
+- *It reaches the pod through RunPod's public HTTPS proxy*, not SSH. We chose SSH so the engine port is never public; that stays.
+- *Its three layers* are the idea worth keeping: a server-side timer that works with the laptop off, a wrapper that always sets it, and a local sweeper for whatever slipped through. It notes the timer could not be read back with =runpodctl=.
+
+** What oq does today
+- *Fixed window.* ~src/config.lisp:29~ =:window-hours 2=. ~src/engines.lisp:56-84~ turns it into =OQ_DEADLINE= for the pod and a RunPod =stopAt= ten minutes later. ~pod/bootstrap.sh:84~ exits at the deadline; ~src/session.lisp:328~ ends the local session.
+- *"Idle" means "no SSH connection".* ~pod/bootstrap.sh:110-114~ resets its timer whenever any connection to port 22 exists. While =oq up= holds the tunnel that is always, so a pod nobody is using stays up until the window ends.
+- *Nothing can be changed after creation.* The deadline and idle minutes are environment variables fixed in the pod request.
+- *One foreground command per pod.* =oq up= owns the tunnel, the watching and the cleanup (~src/session.lisp:317-344~). Ctrl-C terminates the pod. If the terminal dies or the laptop sleeps, nothing can pick the session back up.
+- *Sessions are already separate.* Since commit =631d274= each session tracks only its own pod, and several can run side by side with their own =OQ_DATA= and =OQ_LOCAL_PORT=. A daemon generalises that; it does not have to invent it.
+- *Known gaps that matter for long sessions* (from ~reports/2026-12-25-rtx-5090-and-4090-tests.org~): one failed DNS lookup kills =oq up=; an engine crash after "Ready" is never reported; "Ready" is printed for an engine that cannot generate; the engine's request log is lost when the pod ends.
+
+** What RunPod's API allows (read from =https://api.runpod.io/v2/openapi.json= on 2026-12-26)
+- =PATCH /v2/pods/{id}= accepts =stopAt=: "Set, change or clear (null) the time the pod is stopped automatically ... =stopAt= and =restarts= never restart the pod." So a running pod's backstop time can be moved.
+- =GET /v2/pods/{id}= returns =stopAt= ("Null when no stop is scheduled"), so the stored time can be verified. The prior art could not do this.
+- =stopAt= /stops/ the pod; it does not terminate it. Our pods are created with =restarts {policy NEVER, terminateOnExit true}=, so a pod that ends itself is deleted. Whether a pod stopped by =stopAt= is also deleted, or left stopped, is not stated. To be checked in stage 1.
+- Rate limits are per minute, hour and day, reported in =RateLimit= headers; a 429 carries =Retry-After=. The real numbers are only in the headers.
+- No idle timeout for pods exists in the API.
+
+* Plan
+
+** Stage 1: idle shutdown that means idle, and no fixed window
+
+*** How it will behave
+- The pod ends itself after =idle-minutes= (default 30) with no model request. This is measured on the pod, so it works with the laptop asleep, off, or disconnected.
+- There is no session window. A maximum age remains as the backstop (default 24 hours), enforced on the pod and by RunPod's =stopAt=.
+- =oq extend [hours]= moves the maximum age on a running pod. =oq set idle <minutes>= and =oq set max-hours <hours>= change the defaults.
+- =oq up= shows what is going on: a line when the pod has been idle 10 minutes short of the limit and again at 5, and the usual request lines.
+- =oq attach= reconnects to this session's pod after a closed terminal, a sleep or a reboot.
+- Ctrl-C in =oq up= still terminates the pod. Leaving a pod running on purpose is what closing the terminal, or stage 2, is for.
+
+*** Changes
+1. *Measure activity on the pod.* New file per engine, ~engines/<name>/activity.sh~: prints one number that changes whenever a request starts or finishes.
+   - qwengine: the count of =request N start= and =request N done= lines in the server log.
+   - strata: the count of =strata serve: prompt= lines in its engine log (=/data/state/strata/launch/docker.engine.log= on the pods we ran).
+   - The script is sent to the pod the same way ~install.sh~ and ~serve.sh~ are (~src/engines.lisp~, =pod-env=), and =oq retry= re-sends it.
+2. *Rewrite the watch loop's idle rule* in ~pod/bootstrap.sh~: every 5 seconds run ~activity.sh~; if the number changed, reset the idle timer; if it has not changed for =idle-minutes=, end the pod. The SSH-connection rule is removed. Model listing and health checks do not count as activity.
+3. *Make the limits changeable.* The pod reads the maximum-age time and the idle minutes from two small files under =/opt/oq/= each time round the loop, seeded from the environment at start. It also writes a one-line status file (last activity time, idle seconds, time left) for the laptop to read.
+4. *Pod request* (~src/engines.lisp:54-85~): the deadline comes from =:max-hours=; =stopAt= stays ten minutes after it. ~src/config.lisp~: =:max-hours 24= replaces =:window-hours 2= (the old key is still read if present); =:idle-minutes 30= keeps its name with its new meaning.
+5. *=oq extend=* (~src/session.lisp~, ~src/cli.lisp~): write the new time to the pod's file with =exec=, =PATCH= the pod's =stopAt=, then read both back and print them. New ~src/runpod.lisp~ function for the =PATCH=.
+6. *=oq attach=*: for this session's live pod, open the tunnel and run the same watch as =oq up=. =oq up= with a live pod says to attach instead of refusing.
+7. *Watching* (~src/session.lisp:317-344~): one =exec= every 30 seconds returns the status line and the latest request line together. Print the idle warnings, report =bootstrap: FAILED= when it appears after "Ready", and say why the pod ended (idle, maximum age, crash) when it does.
+8. *Keep the request log.* Fetch the engine's request lines to =sessions/<pod-id>-requests.log= every few minutes and at the end, so a pod that ends itself overnight still leaves its log.
+9. *Survive a network blip* (~src/runpod.lisp~, =http-call=): retry read-only calls three times with a pause on DNS and connection errors. Pod creation is not retried blindly; RunPod's own docs warn a lost reply may hide a created pod, so list pods first.
+10. *"Ready" means it can generate* (=wait-for-engine=): after the model list answers, ask for one token and wait for it.
+11. *Docs:* README sections "What you get", "Daily use", "How it works", "If a session ends badly", and the command table.
+
+*** Tests
+- ~tests/tests.lisp~: pod request carries the maximum age and idle minutes; =extend= sends the =PATCH= and the =exec=; the retry wrapper retries a connection error and not a 4xx; old =:window-hours= configs still load.
+- ~tests/fake-runpod.py~: accept =PATCH /pods/{id}= and return =stopAt= on =GET=.
+- ~tests/fake-engine.py~ plus a fake ~activity.sh~: ~tests/rehearsal.sh~ gains a short-idle run (idle limit of a few seconds) that must end the pod by itself, a run where a request resets the timer, and an =extend=.
+- The local-container check of ~pod/bootstrap.sh~ from 22 December, repeated for the new loop.
+
+** Stage 2: a local daemon (outline; gets its own plan before it is built)
+
+*** Shape
+- =oqd=, one long-running Common Lisp process per user. It owns, for every pod: the SSH tunnel, the watch, the saved request log and speed figures, and the idle and age status read from the pod.
+- A small HTTP API on localhost (pods, start, stop, extend, logs, metrics, stock). The =oq= commands become clients of it; =oq up= returns once the pod is ready instead of holding the terminal.
+- A sweeper inside the daemon, in the spirit of the prior art's reaper: every 10 minutes, list this tool's pods and flag or end any that no session owns. It only ever touches pods whose names start with =oq-=.
+- A REPL port bound to localhost (slynk or swank), so the running daemon can be inspected and patched live.
+- State moves from one file per =OQ_DATA= folder to one table of pods in the daemon's data directory.
+
+*** Delivery
+- The image stays the only thing a user installs. =oq service install= writes a systemd user unit that runs the image: a Podman Quadlet file under =~/.config/containers/systemd/=, or for Docker a container started with a restart policy.
+- The container needs the host's network for the tunnels' local ports, as the wrapper does today.
+- macOS is the open case: containers there do not share the host network the same way, and systemd does not exist. It needs its own check (published ports, launchd) before it is promised.
+
+*** Decisions to take when stage 2 is planned
+- *Address:* one local port per pod, or one fixed address that routes on the request's model name so opencode lists whichever pods are up. The second is nicer and more work.
+- *Ctrl-C and the CLI:* with a daemon, ending a pod becomes an explicit =oq down=.
+- *What the sweeper does by default:* warn only, or terminate.
+
+** Stage 3: a GUI (sketch)
+A web page served by the daemon, using the same API as the CLI: the pods with their card, engine, age, cost so far, idle countdown and live tok/s; buttons to start, stop and extend; current stock and prices; the saved logs. No new back end. Not planned further here.
+
+* Idle shutdown, step by step
+The lanes are the parties involved in stage 1. Step through to see what each one holds.
+
+#+INCLUDE: "~/.claude/skills/org-plan/diagrams/sequence.html" export html
+#+BEGIN_EXPORT html
+<div id="idle">Diagram did not render: open the browser console.</div>
+<script>
+orgPlanSequence('idle', {
+  lanes: [
+    {id: 'oc', label: 'opencode', sub: 'laptop'},
+    {id: 'oq', label: 'oq up', sub: 'laptop'},
+    {id: 'loop', label: 'Watch loop', sub: 'pod, bootstrap.sh'},
+    {id: 'eng', label: 'Engine', sub: 'pod'},
+    {id: 'rp', label: 'RunPod API'}
+  ],
+  phases: {
+    start: {label: '1 · Start', tag: 'changed in stage 1'},
+    work: {label: '2 · Working', tag: 'new in stage 1'},
+    idle: {label: '3 · Left idle', tag: 'new in stage 1'},
+    extend: {label: 'Aside · oq extend', tag: 'new in stage 1'}
+  },
+  tags: {runpod: '#635bff'},
+  stores: [
+    {id: 'pod', label: 'Pod files (/opt/oq)'},
+    {id: 'rp', label: 'RunPod'},
+    {id: 'ui', label: 'oq up terminal'}
+  ],
+  init: {pod: 'no pod', rp: 'no pod', ui: 'not running'},
+  startLabel: 'Before oq up',
+  steps: [
+    {ph: 'start', from: 'oq', to: 'rp', tag: 'built', label: 'POST /pods|env: max age 24h, idle 30 min|stopAt = max age + 10 min',
+     note: 'src/engines.lisp:54-85. Today the same call carries a 2-hour deadline; stage 1 changes the numbers and adds activity.sh.',
+     state: {rp: 'pod RUNNING\nstopAt: +24h10m', ui: 'Waiting for the pod'}},
+    {ph: 'start', from: 'loop', to: 'eng', tag: 'built', label: 'install, then start the engine',
+     note: 'pod/bootstrap.sh, run_engine.',
+     state: {pod: 'deadline: +24h\nidle-minutes: 30\nlast activity: now'}},
+    {ph: 'start', from: 'oq', to: 'eng', tag: 'spec', label: 'model list, then ask for one token',
+     note: 'Stage 1 item 10. Today only the model list is checked (wait-for-engine).',
+     state: {ui: 'Ready'}},
+    {ph: 'work', from: 'oc', to: 'eng', tag: 'built', label: 'chat request through the SSH tunnel',
+     note: 'Unchanged. The engine logs "request N start" and "request N done".'},
+    {ph: 'work', from: 'loop', to: 'eng', tag: 'spec', label: 'every 5 s: activity.sh|count of request lines changed?',
+     note: 'Stage 1 items 1-2. Replaces the "any SSH connection" rule at pod/bootstrap.sh:110-114.',
+     state: {pod: 'deadline: +24h\nidle-minutes: 30\nlast activity: just now (reset)'}},
+    {ph: 'work', from: 'oq', to: 'loop', tag: 'spec', label: 'every 30 s: exec, read status + last request line',
+     note: 'Stage 1 item 7. Today this exec reads only the last request line (src/session.lisp:337).',
+     state: {ui: 'request 12: 842 tokens, 561 tok/s'}},
+    {ph: 'idle', from: 'loop', to: 'loop', tag: 'spec', label: 'no change for 20 minutes',
+     state: {pod: 'deadline: +22h\nidle-minutes: 30\nlast activity: 20 min ago'}},
+    {ph: 'idle', from: 'oq', to: 'loop', tag: 'spec', label: 'exec: read status',
+     state: {ui: 'idle 20 of 30 min; the pod ends itself in 10 min'}},
+    {ph: 'idle', from: 'loop', to: 'loop', tag: 'spec', label: 'no change for 30 minutes: exit',
+     note: 'Works with the laptop asleep or off: nothing on the laptop is involved in this step.',
+     state: {pod: 'gone'}},
+    {ph: 'idle', from: 'loop', to: 'rp', tag: 'runpod', label: 'main process exited; terminateOnExit deletes the pod',
+     note: 'restarts {policy NEVER, terminateOnExit true}, confirmed on real pods on 23-25 December.',
+     state: {rp: 'pod TERMINATED\nbilling stopped'}},
+    {ph: 'idle', from: 'oq', to: 'rp', tag: 'built', label: 'GET /pods/{id}: TERMINATED',
+     note: 'src/session.lisp:332-336.',
+     state: {ui: 'The pod ended itself after 30 idle minutes.\nRequest log saved.'}},
+    {ph: 'extend', from: 'oq', to: 'loop', tag: 'spec', label: 'exec: write new deadline to /opt/oq/deadline',
+     note: 'Stage 1 item 5. Shown from a fresh running pod.',
+     state: {pod: 'deadline: +48h', rp: 'pod RUNNING\nstopAt: +24h10m (stale)', ui: 'oq extend 24'}},
+    {ph: 'extend', from: 'oq', to: 'rp', tag: 'runpod', label: 'PATCH /pods/{id} {stopAt}|then GET to verify',
+     note: 'openapi.json: "stopAt and restarts never restart the pod"; GET returns stopAt.',
+     state: {rp: 'pod RUNNING\nstopAt: +48h10m', ui: 'Maximum age now 48h (pod and RunPod agree)'}}
+  ]
+});
+</script>
+#+END_EXPORT
+
+* Risks and open questions
+- *Idle is not the same as finished.* If the agent is waiting on a 40-minute build, no model request happens and the pod ends under it. The warnings at 10 and 5 minutes are the guard; a longer idle limit is the fix for people who work that way. Any request resets the timer.
+- *A stuck client can keep a pod alive.* Anything that keeps sending requests (a looping agent) counts as activity. The maximum age is what stops that, which is why it stays.
+- *Default numbers are assumptions:* 30 idle minutes and a 24-hour maximum age. A 24-hour worst case is $33 on a 5090 and $65 on a PRO 6000. Say so if you want them lower.
+- *What =stopAt= does to our pods.* It stops; we rely on terminate. If a pod stopped by RunPod is left behind and still costs something, the watch (stage 1) and the sweeper (stage 2) must terminate it. Checked on a real pod in verification below.
+- *Strata's activity signal* depends on a log path seen on two pods. If Strata moves or rotates that file the idle timer would fire early, so its ~activity.sh~ fails safe: when the log cannot be read, it reports activity, and the maximum age is the backstop.
+- *Stage 2 on macOS* may not be deliverable as a container. Unknown until tried.
+- *Out of scope here:* the qwengine 4090 crash; the opencode "medium" reasoning level qwengine rejects; publishing the image.
+
+* Verification
+Stage 1, in order:
+
+1. =make test= and =make rehearsal=, including the new short-idle, reset and extend steps.
+2. ~pod/bootstrap.sh~ in a local Ubuntu container with a 1-minute idle limit: it exits by itself; a request resets the timer; editing the deadline file moves the deadline.
+3. One real pod (the cheapest card in stock; the model is not the point), about 30 minutes and under $1:
+   - =oq up= with =idle-minutes= set to 5 and =max-hours= to 1; confirm =GET /pods/{id}= shows the expected =stopAt=.
+   - Send requests for a few minutes: the idle timer must keep resetting (visible in the status line).
+   - =oq extend 2=: pod file and RunPod's =stopAt= both show the new time.
+   - Kill =oq up= with the pod alive, then =oq attach=: tunnel and watch come back.
+   - Stop sending requests with the tunnel still connected: the pod must end itself after 5 idle minutes, =oq up= must say why, the request log must be saved, and =oq status= must show nothing billing.
+   - Separately, once: let a pod reach =stopAt= with its own deadline disabled, and record whether RunPod leaves it stopped or deletes it.
+4. The same run with the laptop's tunnel closed during the idle period, to prove the pod does not need the laptop.
+
+Stages 2 and 3 get their own verification when they are planned.
