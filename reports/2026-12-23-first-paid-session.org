@@ -1,0 +1,158 @@
+#+TITLE: First paid session: what happened
+#+DATE: 2026-12-23
+#+OPTIONS: toc:2 num:nil ^:nil
+
+* Verdict
+
+It worked. One rented card ran one opencode conversation for two hours,
+at a median of about 550 tokens per second, and that conversation
+planned and built a working application. The whole day cost $5.53.
+
+Three things are still unproven: the RTX 5090 (the card the project was
+designed around), the Strata engine, and reading a very large context
+cold.
+
+All times below are UTC.
+
+* The money
+
+Figures are from RunPod's own billing records.
+
+| Pod            | Card         | Billed time | Cost  | Outcome                          |
+|----------------+--------------+-------------+-------+----------------------------------|
+| 3ajgeyyhboe49w | RTX 5090     | 5m00s       | $0.12 | Engine would not start           |
+| y5xyh2zr1bsjd9 | RTX PRO 6000 | 2h00m03s    | $5.42 | Full session, ended at its limit |
+| Total          |              |             | $5.53 |                                  |
+
+- The balance is now $14.46, and nothing is running or billing. No pods
+  exist and there is no storage volume.
+- $14.46 left plus $5.53 spent is $20, so the account has had $20 put
+  into it, not $10. It is not empty.
+- The session worked out at $4.08 per million generated tokens.
+
+* The session
+
+| Time     | Event                                                              |
+|----------+--------------------------------------------------------------------|
+| 13:18    | PRO 6000 rented in EUR-IS-2 (no-volume mode, =--wait --debug=)     |
+| 13:21    | Engine ready, 2m49s after renting, including build and 46 GB download |
+| 13:22    | First prompt in opencode                                           |
+| 13:35    | Tunnel dropped and =oq= did not restart it; fixed by hand by 13:39 |
+| 14:13    | First compaction, at 216K tokens of context                        |
+| 14:17    | "PUNCH IT! Implement the plan!"                                    |
+| 15:14    | Last commit of the build (step 8 of 8)                             |
+| 15:18    | Pod ended itself at the two-hour limit                             |
+| 15:40    | "ope are you dead?"                                                |
+
+What opencode recorded for the conversation:
+
+- 25 prompts from you, 944 completed model steps, 1,056 tool calls (12
+  of them returned errors).
+- 1.33 million tokens generated. 78% of that was reasoning and 22% was
+  visible text and tool calls.
+- 110 million tokens of prior conversation reused from the engine's
+  cache, against 0.94 million read fresh.
+- 9 compactions. After the build started, the 256K window filled about
+  every six to ten minutes.
+- The model was generating for 65 minutes of the 138-minute
+  conversation.
+
+* Speed
+
+Two independent measurements agree.
+
+| Source                           | Covers           | Median tok/s | Slow 10% | Fast 10% |
+|----------------------------------+------------------+--------------+----------+----------|
+| Engine's own log (90 requests)   | 13:21 to 14:17   |          570 | n/a      | n/a      |
+| opencode's timestamps (730 steps) | Whole session   |          552 |      280 |      704 |
+
+Both count replies of 200 tokens or more, and both count reasoning
+tokens as output.
+
+- *Speed did not fall as the context filled.* In the engine log, replies
+  at 200K to 220K of context had a median of 593 tok/s, against 535
+  below 25K.
+- *Time to first token* was 0.1 s as the engine measured it and 0.9 s as
+  opencode measured it (worst case 17.7 s). The gap is the tunnel plus
+  opencode's own work per step, and I have not broken it down further.
+- *Counting only visible text*, the rate over the time the model was
+  busy was about 75 tok/s, because most tokens went to reasoning. The
+  550 figure is real, but three quarters of it is thinking you do not
+  read.
+- The engine log stops at 14:17. The second hour of server-side numbers
+  went with the pod, so the build phase is covered by opencode's
+  timestamps only.
+
+* What the model built
+
+The conversation ran in =~/code-stuff/clojure-budget=: a rewrite of the
+budget app in Common Lisp on SBCL, with SQLite and server-rendered pages
+that use no JavaScript.
+
+- 55 minutes of planning and discussion, then 57 minutes of building.
+- 11 commits: 3 for the plan and docs, then 8 build steps (skeleton,
+  database, auth, domain, payday engine, UI, charts, housekeeping).
+- 5,919 lines added across 39 files. Of those, 1,580 are source and
+  1,854 are tests.
+- I ran its test suite after the session: 494 checks, all pass. The
+  working tree is clean.
+
+I did not start the app or click through it, so "works" here means the
+tests pass.
+
+Things the model got wrong, from your own messages during the session:
+
+- It dropped the AGENTS.md persona while writing the plan.
+- It put Chinese characters in an English reply once.
+- After the first compaction it started implementing without your
+  go-ahead, because its own summary told it to.
+
+* What went wrong with the tool
+
+| Problem                                             | State                                   |
+|-----------------------------------------------------+-----------------------------------------|
+| 5090 stock is rarely available                      | Worked around: =--wait=, any-datacenter mode, card choice |
+| 5090 pod: "cannot select CUDA device 0"             | Cause unknown; a likely fix is in but untested on a 5090 |
+| A failed pod vanished before it could be inspected  | Fixed: =--debug=, =oq exec=, =oq retry=  |
+| opencode refused the generated provider entry       | Fixed and pushed                        |
+| Tunnel dropped and =oq up= sat silent               | Fixed in source and pushed; =bin/oq= not rebuilt yet |
+| Pod hit its two-hour limit with no warning          | Not fixed. You found out 22 minutes later |
+| Engine log is lost when the pod ends                | Not fixed                               |
+| =oq status= mentions a storage volume when there is none | Not fixed (wording only)           |
+
+The two-hour limit did its job as a spending guard. It ended the pod
+four minutes after the last commit, so nothing was lost this time, but
+that was luck.
+
+* Not yet proven
+
+- *The RTX 5090.* The only 5090 run failed at engine start. The engine
+  used about 45 GB of video memory on the PRO 6000, which is more than a
+  5090 has, so whether the 256K setting fits in 32 GB is open.
+- *Strata* (the 1M-context engine) has never run on a pod.
+- *A large cold read.* The biggest uncached read was 22,772 tokens (0.65
+  s). Resuming a 200K conversation on a fresh pod is untested.
+- *The published image.* It has never been pushed, so the README still
+  tells people to build it themselves.
+- =oq retry= on a real pod, and =oq ctxtest=.
+
+* Suggested next steps
+
+1. Rebuild =bin/oq= and run the rehearsal, so the tunnel fix is in the
+   binary you use.
+2. Warn before the time limit (for example at 15 and 5 minutes left) and
+   add a way to extend a running session.
+3. Save the engine's request log locally when a session ends.
+4. Put today's measured numbers in the README, which still says "none
+   yet" and "not yet run on a rented GPU".
+5. Try a 5090 again when one is in stock, with =--debug=, to settle the
+   two open 5090 questions for about 12 cents.
+
+* Sources
+
+- RunPod billing records, read through the API on 2026-12-23 at 16:15.
+- =~/.local/share/oq/sessions/y5xyh2zr1bsjd9-requests.log=: the engine's
+  request log, a snapshot taken at 14:17.
+- =~/.local/share/opencode/opencode.db=: opencode's record of the
+  session (read only).
+- =~/code-stuff/clojure-budget=: git history and the test run.
