@@ -175,16 +175,14 @@
         (:usage "gpu <name> | anywhere yes|no")
       (set-setting (clingon:command-arguments cmd)))
     (defcommand "up" "Rent the pod, start the engine, hold the tunnel. Ctrl-C ends it."
-        (:usage "[qwengine|strata] [hours] [--long] [--yes] [--wait] [--debug] [--gpu NAME] [--anywhere]"
+        (:usage "[qwengine|strata] [hours] [--yes] [--wait] [--debug] [--gpu NAME] [--anywhere]"
          :options ((flag "yes" "really create the pod and start paying for it" #\y)
-                   (flag "long" "this session: a 4-hour window instead of the usual one" #\l)
                    (flag "wait" "if there is no GPU right now, keep trying until there is" #\w)
                    (flag "debug" "if the engine fails, keep the pod instead of ending it" #\d)
                    (flag "anywhere" "this session: no storage volume, whichever datacenter has stock" #\a)
                    (text-option "gpu" "this session: rent this card instead of the configured one")))
       (multiple-value-bind (engine hours) (parse-up-arguments (clingon:command-arguments cmd))
-        ;; An explicit number of hours wins over --long.
-        (up engine :hours (or hours (and (clingon:getopt cmd :long) 4)) :yes (clingon:getopt cmd :yes)
+        (up engine :hours hours :yes (clingon:getopt cmd :yes)
                    :wait (clingon:getopt cmd :wait) :debug (clingon:getopt cmd :debug)
                    :gpu (clingon:getopt cmd :gpu) :anywhere (clingon:getopt cmd :anywhere))))
     (defcommand "exec" "Run a command in the pod, e.g. oq exec nvidia-smi"

@@ -106,8 +106,7 @@ oq opencode --write    # adds one provider and two models; keeps a backup of the
 #+begin_src sh
 oq up                  # prints what it would create; creates nothing
 oq up --yes            # default engine (qwengine), 2-hour window
-oq up --long --yes     # a 4-hour window for a longer piece of work
-oq up strata 6 --yes   # the 1M-context engine; any number of hours can be given
+oq up strata 4 --yes   # the 1M-context engine, 4-hour window
 oq up --wait --yes     # no 5090 free right now? keep trying until there is one
 #+end_src
 
